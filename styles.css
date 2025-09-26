@@ -32,9 +32,9 @@ background-attachment: fixed;
     margin: 0;
     position: relative;
     top: 200px;
-    left: -100px;
+    left: -75px;
     text-align: center;
-    width: 80%;
+    width: 70%;
     
     
 }
@@ -48,13 +48,6 @@ background-attachment: fixed;
     top: -800px;
 }
 
-.div-last {
-    position: relative;
-    top: -800px;
-    left: 60%;
-    width: 30%;
-}
-
 .div4 {
     position: relative;
     top: -1100px;
@@ -62,6 +55,13 @@ background-attachment: fixed;
     background-size: cover;
     height: 1100px;
     
+}
+
+.div-last {
+    position: relative;
+    top: -800px;
+    left: 60%;
+    width: 30%;
 }
 
 h1 {
@@ -238,9 +238,81 @@ li {
     margin-left: 15px;
 }
 
-.ul2 {
-    margin-top: 20px;
-    padding-top: 20px;
-    margin-left: 5px;
+
+
+@media (max-width: 1000px){
+
+    h1 {
+        font-size: 1.5rem;
+    }
+
+    h2 {
+        font-size: 1.3rem;
+    }
+
+    h4 {
+        font-size: 0.7rem;
+    }
+    p, li {
+        font-size: 0.7rem;
+    }
+
+    .img1 {
+        top: -725px;
+        left: 66%;
+        width: 100px;
+    }
+
+    .div2 {
+        top: 100px;
+        left: 0px;
+        width: 70%;
+    }
+
+    .div3 {
+        top: -700px;
+    }
+
+    .div4 {
+        top: -1000px;
+    }
+    .note1, .note2, .note3, .note4 {
+        top: 200px;
+        left: 20px;
+        width: 300px;
+
+        height: 200px;
+    }
+
+   .project-title, .project1, .project2, .project3 {
+        left: 0;
+        width: 95%;
+    }
+
+    
+
+    .project2 {
+        top: -150px;
+    }
+
+    .div-last {
+        left: 10%;
+        background-color: white;
+        border-radius: 10px;
+        width: 80%;
+    }
+
+    ul {
+        margin-top: 0;
+        padding-left: 0;
+        
+    }
+
+    .ul2 {
+        padding-left: 40px;
+    }
+    .navbar {
+        width: 95%;
+    }
 }
 
