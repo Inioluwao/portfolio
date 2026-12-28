@@ -69,17 +69,17 @@ exports.bookPage = base => `<!DOCTYPE html>
 <div id="toast" role="status" aria-live="polite"></div>
 
 <template id="guide-html">
-  <h2>From a comment to a paid order</h2>
-  <div class="phase"><h3>Now, while it's a waitlist</h3><p>No money changes hands. You're collecting names, sizes and colours, so you know what to have made first.</p></div>
+  <h2>From a comment to a paid pre-order</h2>
+  <div class="phase"><h3>First, get their size</h3><p>Nobody pays yet. You need the name, size and colour before you can offer the pre-order.</p></div>
   <ol class="path">
-    <li><h4>The buyer comments 2027</h4><p><b>You:</b> reply under the comment with the ready line, asking for a message. That way the chat is theirs and stays open.</p><p><b>Recorded:</b> paste the TikTok names into Add buyers, one per line. They go in as Waitlist.</p></li>
+    <li><h4>The buyer comments 2027</h4><p><b>You:</b> reply under the comment with the ready line, asking for a message. That way the chat is theirs and stays open.</p><p><b>Recorded:</b> paste the TikTok names into Add buyers, one per line. They go in as Interested.</p></li>
     <li><h4>The buyer messages you</h4><p><b>You:</b> open the name here and send "Ask for the size". It says how to measure a pair that already fits, with a short form to copy and fill in.</p><p><b>Recorded:</b> the date you asked, so the book can tell you who went quiet after two days.</p></li>
-    <li><h4>The buyer sends the measurements</h4><p><b>You:</b> copy the reply and paste it into the order. The book reads the numbers and warns you if one looks wrong. You can also type them in.</p><p><b>Recorded:</b> waist, hip, thigh, inside leg, fit, colour, state and city. Tick the box if they said yes to messages. The order moves to Sized.</p></li>
-    <li><h4>The buyer is on the list</h4><p><b>You:</b> send "Confirm the waitlist". Then nothing until orders open.</p><p><b>Recorded:</b> the totals by colour and size above your order list. Use them to decide which fabric to buy.</p></li>
+    <li><h4>The buyer sends the measurements</h4><p><b>You:</b> copy the reply and paste it into the order. The book reads the numbers and warns you if one looks wrong. You can also type them in.</p><p><b>Recorded:</b> waist, hip, thigh, inside leg, fit, colour, state and city. Tick the box if they said yes to messages. The order moves to Size in.</p></li>
+    <li><h4>If pre-orders aren't open yet</h4><p><b>You:</b> send "Confirm the size". Then nothing until you open them.</p><p><b>Recorded:</b> the totals by colour and size above your order list. Use them to decide which fabric to buy.</p></li>
   </ol>
-  <div class="phase"><h3>Later, once a real pair has been made and checked</h3><p>Turn on "Orders are open" in Setup. Every sized buyer then shows "Tell the buyer orders are open".</p></div>
+  <div class="phase"><h3>Then take the pre-order</h3><p>Fill in your price, days to make a pair and bank account in Setup, then turn on "Pre-orders are open". Every buyer whose size is in then shows "Offer the pre-order".</p></div>
   <ol class="path" start="5">
-    <li><h4>The buyer says yes</h4><p><b>You:</b> tap Make the invoice. The delivery fee comes from the buyer's state, and the number, items, total, account and ready time fill in by themselves. The invoice says if the pair comes to the door or waits at a courier's centre. Send the message, and attach the PDF if they want one.</p><p><b>Recorded:</b> the invoice exactly as sent. If you change the order later, the book asks you to update it.</p></li>
+    <li><h4>The buyer says yes</h4><p><b>You:</b> send "Offer the pre-order" first. It gives the price and the days to make a pair, says the pictures are AI, and promises their money back if you miss the date. When they say yes, tap Make the invoice. The delivery fee comes from the buyer's state, and the number, items, total, account and ready time fill in by themselves. The invoice says if the pair comes to the door or waits at a courier's centre. Send the message, and attach the PDF if they want one.</p><p><b>Recorded:</b> the invoice exactly as sent. If you change the order later, the book asks you to update it.</p></li>
     <li><h4>The buyer pays</h4><p><b>You:</b> open your bank app and look for the invoice number and the amount. Never go by a screenshot. Then tap Record the payment.</p><p><b>Recorded:</b> amount, date and ready date. The invoice becomes a receipt.</p></li>
     <li><h4>The tailor makes it</h4><p><b>You:</b> send the tailor's sheet, collect the pair a few days early and measure it against the sheet.</p><p><b>Recorded:</b> the due date. The book tells you when it's close and when it's late.</p></li>
     <li><h4>It goes out and arrives</h4><p><b>You:</b> send the photo, confirm the address, add the waybill number. After it arrives, ask how it fits, then ask for a photo.</p><p><b>Recorded:</b> courier, waybill number and delivery date.</p></li>
@@ -87,7 +87,7 @@ exports.bookPage = base => `<!DOCTYPE html>
 
   <h2>When something goes wrong</h2>
   <div class="cards">
-    <div><h3>Nobody pays</h3><p>You get a nudge to remind them after 24 hours. When the time on the invoice runs out, release the place. The size stays saved.</p></div>
+    <div><h3>Nobody pays</h3><p>You get a nudge to remind them after 24 hours. When the time on the invoice runs out, cancel the pre-order. The size stays saved.</p></div>
     <div><h3>It doesn't fit</h3><p>Compare the pair with the invoice. If it doesn't match, it's your mistake: fix or remake it and pay for delivery. If it matches, the buyer's number was off: adjust it once for free and the buyer pays for delivery.</p></div>
     <div><h3>They want their money back</h3><p>Before cutting, refund in full. After cutting, you can keep only what the fabric and sewing cost. If you miss the date or the pair is wrong, refund in full.</p></div>
     <div><h3>You're running late</h3><p>Set the new date first. The message offers a choice: wait, or a full refund.</p></div>

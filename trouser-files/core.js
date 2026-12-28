@@ -2,10 +2,10 @@
 // No page code here, so it can be tested on its own.
 (function (root) {
   const STAGES = [
-    { k: 'waitlist', name: 'Waitlist' },
-    { k: 'sized', name: 'Sized' },
+    { k: 'waitlist', name: 'Interested' },
+    { k: 'sized', name: 'Size in' },
     { k: 'unpaid', name: 'Invoice sent' },
-    { k: 'paid', name: 'Paid' },
+    { k: 'paid', name: 'Pre-order paid' },
     { k: 'making', name: 'With tailor' },
     { k: 'checked', name: 'Ready' },
     { k: 'sent', name: 'On the way' },
@@ -60,8 +60,8 @@
     sendFrom: 'Abuja', fees: {},
     chart: CHART, chartChecked: false, tpl: {}, lastInvoice: 0,
     terms: [
-      'Each pair is cut to the measurements on this invoice after payment.',
-      'If we miss the ready date, you can wait for a new date or take a full refund.',
+      'This is a pre-order. Each pair is cut to the measurements on this invoice after payment.',
+      'If we miss the ready date, you can take a full refund, or wait for a new date if you prefer.',
       'If the pair does not match this invoice or has a fault, we fix it, remake it or refund you, and we pay for delivery.',
       'If a measurement you sent was off, we adjust the pair once for free. You pay for delivery.',
       'If the address was wrong or nobody was there, sending the pair again costs the delivery fee.',
@@ -158,7 +158,7 @@
         const n = low.match(new RegExp('(\\d+)\\s*(?:x\\s*)?' + c.toLowerCase())); return { colour: c, qty: n ? Math.min(9, +n[1]) : 1 };
       });
     }
-    if (/when orders open[^:\n]*:\s*yes/i.test(text)) out.consent = true;
+    if (/when (?:pre-?)?orders open[^:\n]*:\s*yes/i.test(text)) out.consent = true;
     const found = ['waist', 'hip', 'thigh', 'length'].filter(k => out[k]).length;
     for (const k in out) if (out[k] === '' || out[k] === null || (Array.isArray(out[k]) && !out[k].length)) delete out[k];
     return { found, data: out };
@@ -228,15 +228,15 @@ Inside leg:
 State:
 City:`;
   const T = {
-    comment: { name: 'Reply under the comment', text: "You're on it. Send me 2027 in a message and I'll show you how to get your size." },
-    ask: { name: 'Ask for the size', text: "Hi {first}, it's {brand}. Thanks for commenting 2027.\n\nTo make trousers that fit you, I need four measurements. There's nothing to pay now.\n\n{how}\n\nIs it OK if I message you when orders open?{reach}" },
-    askagain: { name: 'Ask once more', text: "Hi {first}, your place on the {brand} list is still open. I only need your four measurements and your colour. Should I send the steps again?\n\nIf you'd rather not, tell me and I'll take you off the list." },
-    onlist: { name: 'Confirm the waitlist', text: "Thank you {first}, you're on the list.\n\nColour: {items}\nSize: about {size}\n\nI'll message you here when orders open, with photos of the real pair, the price and the ready date. Please save this number so the message reaches you. Tell me any time if you want to come off the list." },
-    open: { name: 'Orders are open', text: "Hi {first}, orders are open. Here's the real pair.\n\nYours would be {items}, about size {size}, cut to the numbers you sent.\n\nPrice: {price} a pair\n{deliveryline}Ready: about {days} days after payment\n\nDo you want yours? {placeask}" },
-    invoice: { name: 'Send the invoice', text: "Here's your invoice, {first}.\n\nInvoice {invoice}\n{lines}\nDelivery to {zone}: {delivery}\n{door}\nTotal: {total}\n{duelines}\nYour size: waist {waist}, hip {hip}, thigh {thigh}, inside leg {length} (inches, all the way round except the leg)\nFit: {fit}\nReady: about {days} days after payment\n\n{pay}\nPlease write {invoice} as the reference, so I can find your payment.\n\nPlease check the size and colour first. I'll hold your place until {payby} and confirm here once the money arrives." },
-    remind: { name: 'Payment reminder', text: "Hi {first}, I'm holding your {items} until {payby}. Invoice {invoice} is {due}. Do you still want the pair? If you've paid already, tell me the time and the name on the account, and I'll look for it." },
-    release: { name: 'Place released', text: "Hi {first}, I haven't seen a payment for invoice {invoice}, so I've given the place to the next person. Your size is saved. Tell me if you want a pair from the next batch. Please don't pay the old invoice." },
-    paid: { name: 'Payment received', text: "Payment received, thank you {first}. {amount} for invoice {invoice}.\n\nYour pair will be ready by {ready}. I'll send you a photo before it goes out." },
+    comment: { name: 'Reply under the comment', text: "You're on it. Send me 2027 in a message and I'll show you how to pre-order a pair in your size." },
+    ask: { name: 'Ask for the size', text: "Hi {first}, it's {brand}. Thanks for commenting 2027.\n\nThese are pre-orders, so your pair is made after you order it. To make trousers that fit you, I need four measurements. There's nothing to pay yet.\n\n{how}\n\n{after}{reach}" },
+    askagain: { name: 'Ask once more', text: "Hi {first}, I can still take your {brand} pre-order. I only need your four measurements and your colour. Should I send the steps again?\n\nIf you'd rather not, tell me and I'll stop messaging." },
+    onlist: { name: 'Confirm the size', text: "Thank you {first}, I have your size.\n\nColour: {items}\nSize: about {size}\n\nI'll message you here when pre-orders open, with the price and the ready date. Please save this number so the message reaches you. Tell me any time if you'd rather I stop." },
+    open: { name: 'Offer the pre-order', text: "Hi {first}, pre-orders are open. Yours would be {items}, about size {size}, cut to the numbers you sent.\n\nPrice: {price} a pair\n{deliveryline}Payment: {payplan}\nReady: {days} days after you pay\n\nThree things to know before you pay:\n\n1. This is a pre-order. I have your pair made after you pay, and I send you a photo of it before it goes out.\n2. The outfit pictures on my page are AI. They show the style, not your exact pair.\n3. If your pair isn't ready by the date on your receipt, you can have all your money back.\n\nDo you want yours? {placeask}" },
+    invoice: { name: 'Send the invoice', text: "Here's your pre-order invoice, {first}.\n\nInvoice {invoice}\n{lines}\nDelivery to {zone}: {delivery}\n{door}\nTotal: {total}\n{duelines}\nYour size: waist {waist}, hip {hip}, thigh {thigh}, inside leg {length} (inches, all the way round except the leg)\nFit: {fit}\nReady: {days} days after you pay, or you can have all your money back\n\n{pay}\nPlease write {invoice} as the reference, so I can find your payment.\n\nPlease check the size and colour first. I'll hold your place until {payby} and confirm here once the money arrives." },
+    remind: { name: 'Payment reminder', text: "Hi {first}, I'm holding your {items} pre-order until {payby}. Invoice {invoice} is {due}. Do you still want the pair? If you've paid already, tell me the time and the name on the account, and I'll look for it." },
+    release: { name: 'Pre-order cancelled', text: "Hi {first}, I haven't seen a payment for invoice {invoice}, so I've cancelled that pre-order. Your size is saved. Tell me if you still want a pair and I'll send a new invoice. Please don't pay the old invoice." },
+    paid: { name: 'Payment received', text: "Payment received, thank you {first}. {amount} for invoice {invoice}. Your pre-order is confirmed.\n\nYour pair will be ready by {ready}. I'll send you a photo before it goes out. If it isn't ready by then, you can have all your money back." },
     tailor: { name: 'Sheet for the tailor', text: "ORDER {invoice}\n{lines2}\nBase size: {size}\nFinished measurements, in inches:\nWaist {waist} round\nHip {hip} round\nThigh {thighcut} round\nHem {hem} round\nInside leg {length}\nFit: {fit}\n{notes}\nReady by: {tailorby}\nPlease leave spare seam in the waist and hem." },
     late: { name: "We're late", text: "Hi {first}, your trousers need longer than I promised, and I'm sorry. The new date is {ready}. Would you like to wait, or have a full refund?" },
     balance: { name: 'Ask for the balance', text: "Hi {first}, your pair is finished and checked. Here's a photo.\n\nThe balance on invoice {invoice} is {balance}.\n{pay}\nI'll send it out as soon as the balance arrives." },
@@ -248,16 +248,16 @@ City:`;
     fixbuyer: { name: 'Measurement was off', text: "Thanks for checking, {first}. The pair matches the numbers we agreed, but we can still make it right.\n\nI'll adjust it once for free. You only pay for delivery. Send me the new measurement and I'll book the pickup." },
     refund: { name: 'Refund agreed', text: "Hi {first}, I'll refund {refund} for invoice {invoice}. Please send me the account number, bank and account name to pay it to. I'll message you as soon as it's sent." },
     refunded: { name: 'Refund sent', text: "Hi {first}, I've sent your refund of {refund} for invoice {invoice}. Please check your account and tell me if it hasn't arrived by tomorrow." },
-    removed: { name: 'Off the list', text: "Done, {first}. I've taken you off the list and deleted your details. Thanks for your interest." },
+    removed: { name: 'Details deleted', text: "Done, {first}. I won't message you again, and I've deleted your details. Thanks for your interest." },
   };
   const FIXED_KEYS = ['tailor'];
   // The messages in the order they get used, with when to send each one.
   const FLOW = [
-    ['While it is a waitlist', [['comment', 'Under their 2027 comment'], ['ask', 'When they message you'], ['askagain', 'After two days with no size. Send it once'], ['onlist', 'When all four numbers are in']]],
-    ['Once orders are open', [['open', 'To everyone who has sent a size'], ['invoice', 'When they say yes'], ['remind', 'After a day with no payment'], ['release', 'When the time on the invoice has run out'], ['paid', 'When the money shows in your bank app']]],
+    ['Getting their size', [['comment', 'Under their 2027 comment'], ['ask', 'When they message you'], ['askagain', 'After two days with no size. Send it once'], ['onlist', 'When all four numbers are in, if pre-orders are not open yet']]],
+    ['Taking the pre-order', [['open', 'Before any payment, to everyone who has sent a size'], ['invoice', 'When they say yes'], ['remind', 'After a day with no payment'], ['release', 'When the time on the invoice has run out'], ['paid', 'When the money shows in your bank app']]],
     ['Making the pair', [['tailor', 'To the tailor, once the pair is paid for'], ['late', 'As soon as you know the date will slip'], ['balance', 'Only if you took part of the payment first'], ['ready', 'When you have checked the pair']]],
     ['Delivery', [['sent', 'When the courier has it'], ['fitcheck', 'The day it arrives'], ['photo', 'A day later, if they like it']]],
-    ['When something goes wrong', [['fixours', "The pair doesn't match the invoice"], ['fixbuyer', 'The pair matches, but a number they sent was off'], ['refund', 'When you agree to give the money back'], ['refunded', 'When you have sent it'], ['removed', 'When they ask to come off the list']]],
+    ['When something goes wrong', [['fixours', "The pair doesn't match the invoice"], ['fixbuyer', 'The pair matches, but a number they sent was off'], ['refund', 'When you agree to give the money back'], ['refunded', 'When you have sent it'], ['removed', 'When they ask you to stop and delete their details']]],
   ];
 
   const payText = S => {
@@ -279,7 +279,7 @@ City:`;
     const round = v => num(v) ? inch(num(v) * 2) : '';
     const v = {
       first: first(o) || 'there', brand: S.brand, items: itemText(o), size: z && z.size ? z.size : z ? 'your own numbers' : '', price: money(price),
-      how: howTo(S), reach: !o.phone && S.whatsapp ? "\n\nIf it's easier, message me on WhatsApp: " + S.whatsapp + '.' : '',
+      how: howTo(S), after: afterSize(S), payplan: payPlan(S), reach: !o.phone && S.whatsapp ? "\n\nIf it's easier, message me on WhatsApp: " + S.whatsapp + '.' : '',
       days: inv ? inv.makeDays : S.makeDays, invoice: inv ? inv.no : o.released || '', zone: inv ? inv.zone : place(o), door: inv ? inv.how : howText(o, rt), deliveryline: rt && o.city ? 'Delivery to ' + place(o) + ': ' + money(s.fee) + '\n' + howText(o, rt) + '\n' : '',
       placeask: rt && o.city ? "If yes, I'll send your invoice." : 'If yes, tell me your state and city so I can add delivery.',
       addressask: rt && rt.how === 'centre' ? "You'll collect it from the " + rt.courier + ' centre' + (o.centre ? ' at ' + o.centre : ' nearest to ' + (o.city || 'you')) + '. Please send a phone number you will answer' + (o.phone ? ', or tell me if this one is right: ' + o.phone : '') + '.' : o.address ? 'Please check the delivery address, and that the rider can call this number:\n' + [o.address, place(o), o.phone].filter(Boolean).join('\n') : 'Please send your full address in ' + (place(o) || 'your city') + ', a landmark, and a phone number you will answer.',
@@ -307,9 +307,11 @@ City:`;
     return { text, missing };
   }
 
+  const afterSize = S => S.selling ? "Once I have them, I'll send you the price and the ready date." : 'Is it OK if I message you when pre-orders open?';
+  const payPlan = S => S.payPlan === 'deposit' ? S.depositPct + '% when you order, and the rest before delivery' : 'in full when you order';
   // One message with the buyer's details left as [gaps], for reading or copying without an order.
   function blank(key, S) {
-    const v = { first: '[name]', brand: S.brand, how: howTo(S), reach: '', items: '[colour]', size: '[size]', price: money(S.price) || '[your price]', days: S.makeDays || '[days to make a pair]', invoice: '[invoice number]',
+    const v = { first: '[name]', brand: S.brand, how: howTo(S), after: afterSize(S), payplan: payPlan(S), reach: '', items: '[colour]', size: '[size]', price: money(S.price) || '[your price]', days: S.makeDays || '[days to make a pair]', invoice: '[invoice number]',
       deliveryline: 'Delivery to [city]: [fee]\n', placeask: 'If yes, tell me your state and city so I can add delivery.', lines: '[number] x [colour] trousers: [amount]', lines2: '[number] x [colour]', zone: '[city]', delivery: '[fee]', door: '[to your door, or the centre to collect from]', total: '[total]',
       duelines: S.payPlan === 'deposit' ? 'Pay now: [amount]\nBefore delivery: [amount]\n' : '', waist: '[waist]', hip: '[hip]', thigh: '[thigh]', thighcut: '[thigh]', length: '[inside leg]', hem: '[hem]', fit: '[fit]', notes: '', tailorby: '[date]', pay: payText(S) || '[your bank account]', payby: '[day and time]', due: '[amount]', amount: '[amount]', ready: '[date]', balance: '[amount]',
       addressask: 'Please send your full address, a landmark, and a phone number you will answer.', courier: '[courier]', waybill: 'Waybill number: [number]\n', arrive: 'Please keep your phone on for the rider.', refund: '[amount]' };
@@ -322,18 +324,18 @@ City:`;
     now = now || Date.now(); const sent = o.sent || {}, h = k => hoursSince(sent[k], now), at = hoursSince(o.stageAt, now);
     switch (o.stage) {
       case 'waitlist':
-        if (isSized(o)) return [1, 'Move to Sized'];
+        if (isSized(o)) return [1, 'Mark the size as in'];
         if (!sent.ask) return [1, 'Ask for the size'];
         if (!sent.askagain && h('ask') > 48) return [1, 'No size yet. Ask once more'];
         return [0, sent.askagain ? 'Asked twice. Leave it now' : 'Waiting for the size'];
       case 'sized':
-        if (!S.selling) return sent.onlist ? [0, 'On the list until orders open'] : [1, "Tell the buyer they're on the list"];
-        if (o.released) return sent.release ? [0, 'Place released. The size is saved'] : [1, 'Tell them the place is released'];
-        return sent.open ? [1, 'Make the invoice when they say yes'] : [1, 'Tell the buyer orders are open'];
+        if (!S.selling) return sent.onlist ? [0, 'Waiting for pre-orders to open'] : [1, 'Confirm the size'];
+        if (o.released) return sent.release ? [0, 'Pre-order cancelled. The size is saved'] : [1, 'Tell them the pre-order is cancelled'];
+        return sent.open ? [1, 'Make the invoice when they say yes'] : [1, 'Offer the pre-order'];
       case 'unpaid': {
         const over = new Date(now) > new Date(o.inv.payBy);
         if (invoiceChanged(o, S)) return [2, 'Details changed. Update the invoice'];
-        if (over) return [2, 'Not paid in time. Release the place'];
+        if (over) return [2, 'Not paid in time. Cancel the pre-order'];
         if (!sent.invoice) return [1, 'Send the invoice'];
         if (!sent.remind && h('invoice') > 24) return [2, 'Not paid yet. Send a reminder'];
         return [0, 'Waiting for payment until ' + day(o.inv.payBy)];

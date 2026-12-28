@@ -146,7 +146,7 @@ $('#add').addEventListener('click', () => {
 function applyMessage(id, r) {
   const o = get(id), d = Object.assign({}, r.data); if (d.consent) d.consentAt = now(); if (d.phone && !C.phoneIntl(d.phone)) delete d.phone;
   const next = merge(o, d), move = o.stage === 'waitlist' && C.isSized(next); if (move) d.stage = 'sized';
-  fieldSig = ''; save(id, d, r.found + ' of 4 measurements read from the message' + (move ? '. Moved to Sized' : ''));
+  fieldSig = ''; save(id, d, r.found + ' of 4 measurements read from the message' + (move ? '. Size is in' : ''));
 }
 function payDialog(o) {
   const due = o.inv.total - C.paidTotal(o), first = C.paidTotal(o) ? due : o.inv.dueNow;
@@ -172,10 +172,10 @@ function refundDialog(o) {
 }
 function removeDialog(o) {
   const m = C.fill('removed', o, SF(o)).text;
-  ask('Delete ' + C.label(o) + '?', [h('p', {}, 'This deletes the name, number, address and measurements for good.'), !o.practice && h('p', { className: 'small' }, 'If they asked to come off the list, copy this first: "' + m + '"')].filter(Boolean),
+  ask('Delete ' + C.label(o) + '?', [h('p', {}, 'This deletes the name, number, address and measurements for good.'), !o.practice && h('p', { className: 'small' }, 'If they asked you to delete their details, copy this first: "' + m + '"')].filter(Boolean),
     btn('Delete for good', () => { closeDlg(); orders = orders.filter(x => x !== o); write('orders/' + o.id, 'delete'); go('orders'); toast('Deleted'); }, 'main'), !o.practice && btn('Copy the message', () => copy(m)));
 }
-function release(o) { save(o.id, { stage: 'sized', inv: null, released: o.inv.no, sent: { invoice: null, remind: null, release: null } }, 'Place released. Invoice ' + o.inv.no + ' is no longer valid'); }
+function release(o) { save(o.id, { stage: 'sized', inv: null, released: o.inv.no, sent: { invoice: null, remind: null, release: null } }, 'Pre-order cancelled. Invoice ' + o.inv.no + ' is no longer valid'); }
 async function invoicePdf(o) {
   try {
     for (const f of ['fonts.js', 'jspdf.umd.min.js', 'invoice.js'].map(x => '/trouser-files/' + x)) if (!document.querySelector(`script[src="${f}"]`)) await new Promise((ok, no) => { const s = h('script', { src: f, onload: ok, onerror: () => { s.remove(); no(new Error(f)); } }); document.body.append(s); });
@@ -212,7 +212,7 @@ function renderNext(o) {
   if (o.lateMsg && ['paid', 'making'].includes(o.stage)) { M('late'); box.push(h('div', { className: 'acts' }, btn('They know about the new date', () => save(o.id, { lateMsg: false })))); }
   switch (o.stage) {
     case 'waitlist': {
-      if (C.isSized(o)) { A('Move to Sized', to('sized', 'Moved to Sized'), 'main'); break; }
+      if (C.isSized(o)) { A('Mark the size as in', to('sized', 'Size is in'), 'main'); break; }
       if (sent.ask && C.hoursSince(sent.ask) > 48) M('askagain'); else M('ask', !!sent.ask);
       const ta = h('textarea', { id: 'paste', rows: 5, value: pasteText[o.id] || '', placeholder: 'Paste the message here', oninput: () => { pasteText[o.id] = ta.value; } });
       box.push(h('div', { style: 'margin-top:18px' }, h('label', {}, "When the size message comes back, paste it here", ta), h('div', { className: 'acts' },
@@ -225,15 +225,15 @@ function renderNext(o) {
       if (o.released) M('release', !!sent.release); else M('open', !!sent.open);
       const st = stateSelect(o, 'nstate', () => { fieldSig = ''; save(o.id, { state: st.value, door: '', centre: '' }); }), ct = h('input', { id: 'ncity', value: o.city || '', onchange: () => { fieldSig = ''; save(o.id, { city: ct.value.trim(), door: '', centre: '' }); } });
       const need = C.invoiceNeeds(o, s);
-      box.push(h('div', { style: 'margin-top:18px' }, h('p', { style: 'font-weight:600;margin-bottom:8px' }, 'When they say yes, where is it going?'), h('div', { className: 'grid' }, field('State', st), field('City or town', ct)), doorBox(o, s), need.length ? h('p', { className: 'warn' }, 'Before you can make the invoice, add ' + need.join('; ') + '.') : null, C.measureProblems(o).length ? h('p', { className: 'warn' }, C.measureProblems(o).join(' ') + ' Ask before you make the invoice.') : null));
+      box.push(h('div', { style: 'margin-top:18px' }, h('p', { style: 'font-weight:600;margin-bottom:8px' }, 'When they say yes, where is it going?'), sent.open ? null : h('p', { className: 'small' }, 'Send the pre-order message above first. It tells them the pictures are AI, when the pair is ready, and that they get their money back if you miss that date.'), h('div', { className: 'grid' }, field('State', st), field('City or town', ct)), doorBox(o, s), need.length ? h('p', { className: 'warn' }, 'Before you can make the invoice, add ' + need.join('; ') + '.') : null, C.measureProblems(o).length ? h('p', { className: 'warn' }, C.measureProblems(o).join(' ') + ' Ask before you make the invoice.') : null));
       A('Make the invoice', () => { if (C.invoiceNeeds(o, s).length) { render({ all: true }); return; } const n = C.nextInvoiceNo(orders, S()), no = o.practice ? 'PRACTICE-1' : C.invoiceCode(n, s); if (!o.practice) saveSettings({ lastInvoice: n }); fieldSig = ''; save(o.id, { stage: 'unpaid', released: null, inv: C.makeInvoice(o, s, no, now()), payments: [], sent: { invoice: null, remind: null } }, 'Invoice ' + no + ' made'); }, sent.open ? 'main' : '', { disabled: need.length > 0 });
       break;
     }
     case 'unpaid': {
       if (C.invoiceChanged(o, s)) box.push(h('p', { className: 'warn' }, 'The order changed after this invoice was made.'), h('div', { className: 'acts' }, btn('Update the invoice', () => { const need = C.invoiceNeeds(o, s); if (need.length) { toast('First add ' + need.join('; ')); return; } save(o.id, { inv: C.makeInvoice(o, s, o.inv.no, now()), sent: { invoice: null, remind: null } }, 'Invoice ' + o.inv.no + ' updated. Send it again'); }, 'main')));
       const over = Date.now() > new Date(o.inv.payBy);
-      M('invoice', !!sent.invoice); if (sent.invoice && !over) M('remind', !(C.hoursSince(sent.invoice) > 24) || !!sent.remind); if (over) box.push(h('p', {}, 'The time on this invoice has run out. Check your bank app one last time, then release the place.')); 
-      A('Record the payment', () => payDialog(o), sent.invoice && !over ? 'main' : ''); A('Release the place', () => { if (C.paidTotal(o)) { toast('They have paid part of it. Use Refund below.'); return; } release(o); }, over ? 'main' : ''); break;
+      M('invoice', !!sent.invoice); if (sent.invoice && !over) M('remind', !(C.hoursSince(sent.invoice) > 24) || !!sent.remind); if (over) box.push(h('p', {}, 'The time on this invoice has run out. Check your bank app one last time, then cancel the pre-order.')); 
+      A('Record the payment', () => payDialog(o), sent.invoice && !over ? 'main' : ''); A('Cancel the pre-order', () => { if (C.paidTotal(o)) { toast('They have paid part of it. Use Refund below.'); return; } release(o); }, over ? 'main' : ''); break;
     }
     case 'paid': M('paid', !!sent.paid); M('tailor', !sent.paid); A('The tailor has it', to('making', 'Given to the tailor'), sent.paid && sent.tailor ? 'main' : ''); break;
     case 'making': box.push(h('p', {}, 'When you collect it, lay the pair flat and measure it. All the way round, it should be:'), h('p', {}, h('b', {}, 'Waist ' + C.inch(o.waist * 2) + ', hip ' + C.inch(o.hip * 2) + ', thigh ' + C.inch(C.cutThigh(o, s.chart)) + ', inside leg ' + C.inch(o.length))));
@@ -311,9 +311,9 @@ $('#search').addEventListener('input', e => { query = e.target.value; renderList
 /* ---------- setup ---------- */
 function shopTexts(s) {
   return [
-    ['Greeting, sent by itself', `Hi, welcome to ${s.brand}. We make trousers cut to your own size. ${s.selling ? "Send me your size and I'll reply with the price and the ready date." : "Orders aren't open yet, but you can join the list. There's nothing to pay now."}\n\n${C.howTo(s)}`],
+    ['Greeting, sent by itself', `Hi, welcome to ${s.brand}. We make trousers cut to your own size. ${s.selling ? "Send me your size to pre-order, and I'll reply with the price and the ready date. There's nothing to pay before you've seen both." : "Pre-orders aren't open yet, but you can send me your size now. There's nothing to pay yet."}\n\n${C.howTo(s)}`],
     ['/size', C.howTo(s)],
-    ['/price', s.price ? `Each pair is ${C.money(s.price)}, plus delivery. I'll send an invoice with the full total before you pay anything.` : "I'll share the price when orders open, with photos of the real pair. There's nothing to pay before then."],
+    ['/price', s.price ? `Each pair is ${C.money(s.price)}, plus delivery. It's a pre-order, so your pair is made after you pay. I'll send an invoice with the full total before you pay anything.` : "I'll share the price and the ready date when pre-orders open. There's nothing to pay before then."],
     ['/wrong', "If the pair doesn't match your invoice, we fix it, remake it or refund you. If a number you sent was off, we adjust it once for free and you pay for delivery."],
   ];
 }
@@ -333,7 +333,7 @@ function renderSetup() {
   v.replaceChildren(h('div', { className: 'setup' },
     h('div', {},
       h('fieldset', {}, h('legend', {}, 'Your shop'), h('div', { className: 'grid' }, inp('Brand name', s.brand, x => ({ brand: x || 'Wexley' }), { id: 's-brand' }), inp('Your WhatsApp', s.whatsapp, x => ({ whatsapp: x }), { id: 's-wa', type: 'tel' }), inp("Tailor's WhatsApp", s.tailorPhone, x => ({ tailorPhone: x }), { id: 's-tailor', type: 'tel' }), h('div', { className: 'full' }, inp('Colours, with commas between', s.colours.join(', '), x => ({ colours: x.split(',').map(c => c.trim()).filter(Boolean) }), { id: 's-col' })))),
-      h('fieldset', {}, h('legend', {}, 'Selling'), h('label', { className: 'check' }, chk, 'Orders are open'), need.length ? h('p', { className: 'warn', style: 'margin-bottom:12px' }, 'Before you open orders, add ' + need.join(', ') + '.') : null,
+      h('fieldset', {}, h('legend', {}, 'Selling'), h('label', { className: 'check' }, chk, 'Pre-orders are open'), need.length ? h('p', { className: 'warn', style: 'margin-bottom:12px' }, 'Before you open pre-orders, add ' + need.join(', ') + '.') : null,
         h('div', { className: 'grid' }, inp('Price of one pair, ₦', s.price, x => ({ price: x }), Object.assign({ id: 's-price' }, n)), inp('Days to make a pair', s.makeDays, x => ({ makeDays: x }), Object.assign({ id: 's-days' }, n)), h('div', { className: 'full' }, field('Payment', plan)), s.payPlan === 'deposit' ? inp('Percent paid first', s.depositPct, x => ({ depositPct: Math.min(100, Math.max(10, x || 70)) }), Object.assign({ id: 's-pct' }, n)) : null, inp('Hours to pay an invoice', s.payHours, x => ({ payHours: x || 48 }), Object.assign({ id: 's-hours' }, n)))),
       h('fieldset', {}, h('legend', {}, 'Where buyers pay'), h('div', { className: 'grid' },  inp('Bank', s.account.bank, x => ({ account: { bank: x } }), { id: 's-bank' }), inp('Account number', s.account.number, x => ({ account: { number: x } }), { id: 's-acc', inputMode: 'numeric' }), h('div', { className: 'full' }, inp('Account name', s.account.name, x => ({ account: { name: x } }), { id: 's-accname' })), h('div', { className: 'full' }, inp('Card payment link, if you have one', s.payLink, x => ({ payLink: x }), { id: 's-link', type: 'url' })))),
       h('fieldset', {}, h('legend', {}, 'Delivery fees'), field('You send from', from), h('p', { className: 'small', style: 'margin:10px 0 12px' }, 'These are suggested fees, from quotes read on 27 December 2026. Change any of them, and check them again each month. The order picks the fee from the buyer\u2019s state.'), h('div', { className: 'grid' }, zones), h('p', { className: 'small', style: 'margin:12px 0 0' }, known.length ? lag + ' of ' + known.length + ' buyers so far are in Lagos. ' : '', 'If more than about 1 in 4 orders go to Lagos, sending from Ibadan costs less overall.'))),

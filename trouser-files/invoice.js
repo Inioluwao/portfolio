@@ -4,14 +4,14 @@ window.drawInvoice = function (o, S) {
   const d = new jsPDF({ unit: 'mm', format: 'a5' });
   [['reg', 'normal', 'LF'], ['bold', 'bold', 'LF'], ['anton', 'normal', 'AN']].forEach(([k, st, fam]) => { d.addFileToVFS(k + '.ttf', F[k]); d.addFont(k + '.ttf', fam, st); });
   const W = 148, M = 12, R = W - M, red = [116, 11, 25], cream = [240, 232, 213], ink = [36, 20, 18], soft = [110, 92, 84];
-  const paid = C.paidTotal(o), left = Math.max(0, inv.total - paid), full = left === 0, receipt = paid > 0, word = receipt ? 'Receipt' : 'Invoice';
+  const paid = C.paidTotal(o), left = Math.max(0, inv.total - paid), full = left === 0, receipt = paid > 0, word = receipt ? 'Receipt' : 'Invoice', head = receipt ? 'Pre-order receipt' : 'Pre-order invoice';
   const nfc = t => String(t == null ? '' : t).normalize('NFC');
   const txt = (t, x, y, opt = {}) => { d.setFont(opt.f || 'LF', opt.b ? 'bold' : 'normal'); d.setFontSize(opt.s || 9.5); d.setTextColor(...(opt.c || ink)); d.text(nfc(t), x, y, { align: opt.a || 'left', maxWidth: opt.w }); };
   const wrap = (t, w, s = 9.5) => { d.setFont('LF', 'normal'); d.setFontSize(s); return d.splitTextToSize(nfc(t), w); };
   d.setProperties({ title: word + ' ' + inv.no, author: S.brand });
   d.setFillColor(...red); d.rect(0, 0, W, 30, 'F');
   txt(S.brand.toUpperCase(), M, 19.5, { f: 'AN', s: 26, c: cream });
-  txt(word, R, 14, { a: 'right', s: 12, b: 1, c: cream });
+  txt(head, R, 14, { a: 'right', s: 12, b: 1, c: cream });
   txt(inv.no, R, 20.5, { a: 'right', s: 11, c: cream });
   let y = 39;
   if (o.practice) { txt('Practice only. Nothing to pay.', M, y, { b: 1, c: red }); y += 7; }
