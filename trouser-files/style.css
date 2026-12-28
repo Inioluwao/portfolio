@@ -45,7 +45,7 @@ label{font-weight:600;font-size:15px;display:block}label>input,label>select,labe
 .tag{display:inline-block;background:var(--red);color:#fff6e6;font-size:13px;font-weight:600;padding:2px 8px;border-radius:5px;vertical-align:middle}
 #detail section{background:var(--card);border-radius:12px;padding:16px;margin-top:12px}
 .dhead h2{margin:0 0 2px;font-size:32px;overflow-wrap:anywhere}
-.bar{display:flex;gap:4px;margin:12px 0 6px}.bar i{height:9px;flex:1;border-radius:2px;background:var(--line)}.bar i.on{background:var(--red)}
+.bar{display:flex;gap:4px;margin:12px 0 6px}.bar i{height:9px;flex:1;border-radius:2px;background:var(--line)}.bar i.on{background:var(--red)}.progress{margin:10px 0 0}
 .next h3{font-size:21px}
 .acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}.acts>*{flex:1 1 150px}
 .warn{background:light-dark(#fbe0dc,#4b1a20);padding:10px 12px;border-radius:8px;margin:10px 0 0;font-size:15px}

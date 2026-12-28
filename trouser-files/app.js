@@ -195,7 +195,12 @@ function doorBox(o, s) {
     r.how && r.courier === C.GIG ? h('details', { open: !!o.door }, h('summary', {}, 'GIG told you something different?'), pick) : null);
 }
 const docWord = o => C.paidTotal(o) ? 'Receipt' : 'Invoice';
-const bar = o => { const i = C.STAGES.findIndex(s => s.k === o.stage); return i < 0 ? null : h('div', { className: 'bar', role: 'img', 'aria-label': 'Stage ' + (i + 1) + ' of ' + C.STAGES.length }, C.STAGES.map((s, n) => h('i', { className: n <= i ? 'on' : '' }))); };
+const bar = o => { const i = C.STAGES.findIndex(s => s.k === o.stage); return i < 0 ? null : h('div', { className: 'bar', 'aria-hidden': 'true' }, C.STAGES.map((s, n) => h('i', { className: n <= i ? 'on' : '' }))); };
+// The same progress in words, for everyone. The bars above it are only a picture of this line.
+const progress = o => {
+  const i = C.STAGES.findIndex(s => s.k === o.stage), next = i < 0 ? { fixing: C.stageName('checked'), refund: C.stageName('closed') }[o.stage] : (C.STAGES[i + 1] || {}).name;
+  return h('p', { className: 'progress' }, 'Order progress: ' + (i < 0 ? '' : (i + 1) + ' of ' + C.STAGES.length + ', '), h('b', {}, C.stageName(o.stage)), (next ? '. Next: ' + next : '') + '.' + (o.readyBy && ['paid', 'making', 'checked'].includes(o.stage) ? ' Due ' + C.day(o.readyBy) + '.' : ''));
+};
 function invoiceCard(o) {
   const v = o.inv, paid = C.paidTotal(o), left = Math.max(0, v.total - paid), dl = (a, b, c) => [h('dt', { className: c || '' }, a), h('dd', { className: c || '' }, b)];
   return h('div', {}, h('div', { className: 'inv' }, h('header', {}, h('span', { className: 'num' }, SF(o).brand), h('span', {}, docWord(o) + ' ' + v.no)),
@@ -294,7 +299,7 @@ function renderDetail(opt = {}) {
   let F = $('#d-fields'); const focus = document.activeElement;
   if (!F || box.dataset.id !== o.id) { box.dataset.id = o.id; box.replaceChildren(h('section', { className: 'dhead', id: 'd-head' }), h('div', { id: 'd-next' }), h('div', { id: 'd-inv' }), h('section', { id: 'd-fields' }), h('div', { id: 'd-trouble' })); F = $('#d-fields'); fieldSig = ''; $('#d-next').addEventListener('focusout', e => { if (['TEXTAREA', 'INPUT'].includes(e.target.tagName)) render({ keepFields: true }); }); }
   const contact = [o.practice && 'Made-up details', o.handle && '@' + o.handle, o.phone, C.place(o)].filter(Boolean).join(', ');
-  $('#d-head').replaceChildren(...[btn('← All orders', () => go('orders'), 'link back'), h('h2', {}, C.label(o)), h('div', {}, contact), bar(o), h('b', {}, C.stageName(o.stage)), o.readyBy && ['paid', 'making', 'checked'].includes(o.stage) ? ', ready by ' + C.day(o.readyBy) : ''].filter(Boolean));
+  $('#d-head').replaceChildren(...[btn('← All orders', () => go('orders'), 'link back'), h('h2', {}, C.label(o)), h('div', {}, contact), bar(o), progress(o)].filter(Boolean));
   const N = $('#d-next'), inside = N.contains(focus);
   if (!inside || !['TEXTAREA', 'INPUT'].includes(focus.tagName) || opt.all) {
     N.replaceChildren(renderNext(o));
