@@ -45,12 +45,13 @@ background-attachment: fixed;
     height: 1500px;
     background-image: url(imgs/new-vintage.png);
     position: relative;
-    top: -800px;
+    /* negative margin, not top: the sections below move up too, so no gap is left at the end */
+    margin-top: -446px;
 }
 
 .div4 {
     position: relative;
-    top: -1100px;
+    margin-top: -300px;
     background-image: url(imgs/brick.jpg);
     background-size: cover;
     height: 1100px;
@@ -59,13 +60,21 @@ background-attachment: fixed;
 
 .div-last {
     position: relative;
-    top: -800px;
+    margin-top: 100px;
+    scroll-margin-top: 100px;
     left: 60%;
     width: 30%;
     background-color: aliceblue;
     color: black;
     border-radius: 10px;
     padding: 10px;  
+}
+
+.icon-source {
+    display: block;
+    width: fit-content;
+    color: aliceblue;
+    margin: 30px 0 40px 60%;
 }
 
 h1 {
@@ -89,7 +98,8 @@ img {
 
 .img1 {
 
-    top: -725px;
+    position: absolute;
+    top: 75px;
     left: 66%;
     width: 350px;
 }
@@ -223,10 +233,6 @@ li {
 }
 
 
-.shit {
-    position: relative;
-    top: 200px;
-}
 .source-code-pro {
   font-family: "Source Code Pro", monospace;
   font-optical-sizing: auto;
@@ -262,8 +268,6 @@ li {
     }
 
     .img1 {
-        top: -725px;
-        left: 66%;
         width: 100px;
     }
 
@@ -274,12 +278,9 @@ li {
     }
 
     .div3 {
-        top: -700px;
+        margin-top: -596px;
     }
 
-    .div4 {
-        top: -1000px;
-    }
     .note1, .note2, .note3, .note4 {
         top: 200px;
         left: 20px;
@@ -304,6 +305,11 @@ li {
         background-color: white;
         border-radius: 10px;
         width: 80%;
+    }
+
+    /* the bottom margin keeps this link clear of the fixed contact button */
+    .icon-source {
+        margin: 30px 0 130px 10%;
     }
 
     ul {
