@@ -104,7 +104,7 @@ module.exports = async (req, res) => {
   const { key, action = '' } = req.query || {}, path = env('ORDER_PATH');
   if (!/^[A-Za-z0-9_-]{16,}$/.test(path) || typeof key !== 'string' || typeof action !== 'string' || !same(key, path)) return notFound(res);
   const base = '/' + path + '/trousers', get = req.method === 'GET' || req.method === 'HEAD', post = req.method === 'POST';
-  const missing = [env('ORDER_PASSWORD').length < 12 && 'ORDER_PASSWORD, with at least 12 characters', !dbUrl() && 'the database'].filter(Boolean);
+  const missing = [env('ORDER_PASSWORD').length < 12 ? 'ORDER_PASSWORD, with at least 12 characters' : env('ORDER_PASSWORD').includes(path) && 'an ORDER_PASSWORD that is different from ORDER_PATH', !dbUrl() && 'the database'].filter(Boolean);
   if (missing.length) return get && !action ? send(res, 503, setupPage(missing)) : json(res, 503, { error: 'unavailable' });
   try {
     if (action === 'login') return post ? await signIn(req, res, base) : send(res, 303, '', null, { Location: base });
