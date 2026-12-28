@@ -1,0 +1,6 @@
+{
+  "name": "portfolio",
+  "private": true,
+  "engines": { "node": "22.x" },
+  "dependencies": { "pg": "8.23.1" }
+}

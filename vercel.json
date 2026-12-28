@@ -1,0 +1,23 @@
+{
+  "rewrites": [
+    {
+      "source": "/:key/trousers",
+      "destination": "/api/trousers?key=:key"
+    },
+    {
+      "source": "/:key/trousers/:action",
+      "destination": "/api/trousers?key=:key&action=:action"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/trouser-files/(.*)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    }
+  ]
+}

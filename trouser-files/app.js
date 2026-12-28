@@ -1,0 +1,416 @@
+{
+const C = window.Core, $ = s => document.querySelector(s);
+// Builds elements; text always goes in as text, never as markup.
+const h = (tag, props, ...kids) => {
+  const e = document.createElement(tag);
+  for (const k in props || {}) { const v = props[k]; if (v == null || v === false) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v === true ? '' : v); }
+  kids.flat(3).forEach(k => k != null && k !== false && e.append(k.nodeType ? k : document.createTextNode(k)));
+  return e;
+};
+const btn = (text, onclick, cls, more) => h('button', Object.assign({ type: 'button', className: cls || '', onclick }, more), text);
+const now = () => new Date().toISOString();
+const fmtInput = d => { const x = new Date(d); return new Date(x - x.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+const fromInput = v => { const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d, 12).toISOString(); };
+
+let db = null, downloads = null, raw = {}, haveSettings = false, haveOrders = false, canSave = false;
+let orders = [], openId = null, filter = 'all', query = '', fieldSig = '', pasteText = {}, drafts = {};
+const S = () => C.withDefaults(raw), SF = o => C.settingsFor(raw, o), get = id => orders.find(o => o.id === id);
+
+let toastT; const toast = t => { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove('on'), 3200); };
+const notice = t => { $('#notice').textContent = t || ''; $('#notice').hidden = !t; };
+
+/* ---------- saving: one write at a time for each document ---------- */
+const chains = {};
+function write(path, how, data) {
+  const run = async () => {
+    const ref = db.doc(path), go = () => how === 'delete' ? ref.delete() : ref[how](data);
+    try { await go(); } catch (e) {
+      if (e && e.code === 'unavailable') { await new Promise(r => setTimeout(r, 600 + Math.random() * 600)); await go(); } else throw e;
+    }
+  };
+  const p = (chains[path] || Promise.resolve()).then(run).then(() => notice(''), e => { console.error(e); notice("That change didn't save. Check your connection and try it again."); });
+  return chains[path] = p;
+}
+const merge = (a, b) => { const o = Object.assign({}, a); for (const k in b) o[k] = b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && o[k] && typeof o[k] === 'object' && !Array.isArray(o[k]) ? merge(o[k], b[k]) : b[k]; return o; };
+function save(id, patch, note, opt) {
+  const i = orders.findIndex(o => o.id === id); if (i < 0) return;
+  if (!canSave) { toast('Still connecting. Try again in a moment.'); return; }
+  if (note) patch.history = (orders[i].history || []).concat({ at: now(), text: note }).slice(-60);
+  if (patch.stage) patch.stageAt = now();
+  Object.assign(orders[i], merge(orders[i], patch)); // same object, so buttons already on screen see the change
+  write('orders/' + id, 'update', patch); render(opt);
+}
+// A field saves as it loses focus, which can be in the middle of a tap on a button. Redrawing then would lose the tap,
+// so redraws wait until the tap has landed.
+let tapAt = 0, tapping = false, waiting = null, waitOpt = null;
+addEventListener('pointerdown', () => { tapping = true; }, true);
+addEventListener('pointerup', () => { tapping = false; tapAt = Date.now(); if (waiting) { clearTimeout(waiting); waiting = setTimeout(flush, 400); } }, true);
+addEventListener('pointercancel', () => { tapping = false; }, true);
+addEventListener('click', () => { tapAt = 0; tapping = false; if (waiting) { clearTimeout(waiting); waiting = setTimeout(flush, 0); } }, true);
+function flush() { waiting = null; const o = waitOpt; waitOpt = null; draw(o || {}); }
+function render(opt) {
+  waitOpt = waitOpt ? { keepFields: waitOpt.keepFields && (opt || {}).keepFields, all: waitOpt.all || (opt || {}).all } : opt || {};
+  // Even with no tap, wait a moment: a field saves before the next field has the focus.
+  if (!waiting) waiting = setTimeout(flush, tapping ? 1500 : Date.now() - tapAt <= 400 ? 400 : 0);
+}
+function create(o) {
+  const id = 'o' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), t = now();
+  const doc = Object.assign({ stage: 'waitlist', created: t, stageAt: t, items: [], sent: {}, payments: [], fit: 'Relaxed', history: [{ at: t, text: 'Added' }] }, o);
+  orders.push(Object.assign({ id }, doc)); write('orders/' + id, 'set', doc); return id;
+}
+async function saveSettings(patch) { raw = merge(raw, patch); await write('settings/main', 'set', raw); }
+
+/* ---------- navigation ---------- */
+let lastTab = ''; const TABS = ['orders', 'messages', 'sizes', 'delivery', 'guide', 'setup'];
+const go = id => { location.hash = id; };
+function route() {
+  const x = location.hash.slice(1); const tab = TABS.includes(x) ? x : 'orders';
+  openId = x.startsWith('o-') ? x.slice(2) : null;
+  for (const t of TABS) $('#view-' + t).hidden = t !== tab;
+  document.querySelectorAll('.tabs a').forEach(a => a.dataset.tab === (tab === 'guide' ? 'messages' : tab) ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  document.body.classList.toggle('open', !!openId);
+  if (tab === 'guide' && !$('#view-guide').children.length) $('#view-guide').append($('#guide-html').content.cloneNode(true));
+  if (tab === 'setup') renderSetup(); if (tools[tab]) tools[tab]();
+  fieldSig = ''; render(); if ((openId && innerWidth < 900) || tab !== lastTab) scrollTo(0, 0); lastTab = tab;
+}
+addEventListener('hashchange', route);
+
+/* ---------- list ---------- */
+const live = () => orders.filter(o => !o.practice);
+function renderList() {
+  const st = $('#stages'), count = k => orders.filter(o => k === 'all' ? o.stage !== 'closed' : k === 'todo' ? C.todo(o, SF(o))[0] > 0 : o.stage === k).length;
+  const show = [['all', 'All'], ['todo', 'To do']].concat(C.ALL.filter(s => count(s.k)).map(s => [s.k, s.name]));
+  if (!show.some(s => s[0] === filter)) filter = 'all';
+  st.replaceChildren(...show.map(([k, n]) => btn([n + ' ', h('span', { className: 'n' }, count(k))].map(x => x), () => { filter = k; renderList(); }, '', { 'aria-pressed': String(filter === k) })));
+  const inq = live().filter(o => ['waitlist', 'sized'].includes(o.stage)), col = {}, siz = {};
+  inq.forEach(o => { (o.items || []).forEach(i => col[i.colour] = (col[i.colour] || 0) + i.qty); const z = C.sizing(o, S().chart); if (z && z.size) siz[z.size] = (siz[z.size] || 0) + 1; });
+  const tally = (m, by) => Object.entries(m).sort(by).map(([k, n]) => k + ' × ' + n).join(', ');
+  const to = {}; inq.forEach(o => { if (o.state) to[o.state] = (to[o.state] || 0) + 1; });
+  const d = $('#demand'); d.hidden = !Object.keys(col).length;
+  d.replaceChildren(h('b', {}, 'Wanted so far: '), tally(col, (a, b) => b[1] - a[1]), Object.keys(siz).length ? '. Sizes: ' + tally(siz, (a, b) => a[0] - b[0]) : '', Object.keys(to).length ? '. Going to: ' + tally(to, (a, b) => b[1] - a[1]) : '');
+  const ql = query.trim().toLowerCase(), qd = ql.replace(/\D/g, '');
+  const rows = orders.filter(o => (filter === 'all' ? o.stage !== 'closed' || ql : filter === 'todo' ? C.todo(o, SF(o))[0] > 0 : o.stage === filter)
+    && (!ql || [o.name, o.handle, o.city, o.state, o.inv && o.inv.no].some(v => String(v || '').toLowerCase().includes(ql)) || (qd.length > 2 && C.phoneIntl(o.phone).includes(qd.replace(/^0/, '')))))
+    .map(o => ({ o, t: C.todo(o, SF(o)) })).sort((a, b) => b.t[0] - a.t[0] || new Date(a.o.stageAt) - new Date(b.o.stageAt));
+  $('#list').replaceChildren(...rows.slice(0, 200).map(({ o, t }) => h('button', { type: 'button', className: 'row l' + t[0], 'aria-current': String(o.id === openId), onclick: () => go('o-' + o.id) },
+    h('span', { className: 'a' }, h('b', {}, C.label(o), o.practice ? ' ' : '', o.practice && h('span', { className: 'tag' }, 'Practice')), h('span', { className: 'st' }, C.stageName(o.stage))),
+    h('span', { className: 'do' }, t[1]))));
+  if (rows.length > 200) $('#list').append(h('p', { className: 'small' }, 'Showing the first 200. Search to find the rest.'));
+  if (!rows.length) $('#list').append(!haveOrders ? h('p', { className: 'empty' }, 'Opening your orders…') : orders.length ? h('p', { className: 'empty' }, ql || filter !== 'all' ? 'Nothing matches that.' : 'Nothing open right now. Finished orders are under Closed.') :
+    h('div', { className: 'empty' }, h('p', {}, 'No buyers yet. Add the first TikTok names, or try the whole flow with a made-up order.'), btn('Start a practice order', practice, 'main')));
+}
+function practice() {
+  const old = orders.find(o => o.practice); if (old) { orders = orders.filter(o => o !== old); write('orders/' + old.id, 'delete'); }
+  go('o-' + create({ practice: true, handle: 'practice.buyer', history: [{ at: now(), text: 'Practice order started. Every detail is made up.' }] }));
+}
+const SAMPLE = 'Name: Tobi Sample\nColour: Black, Cream\nFit (relaxed or closer): relaxed\nUsual size: 34\nWaist: 17.5\nHip: 21.5\nThigh: 13.75\nInside leg: 31\nState: Lagos\nCity: Yaba';
+
+/* ---------- messages ---------- */
+async function copy(text, ok) { try { await navigator.clipboard.writeText(text); toast(ok || 'Copied'); return true; } catch { toast('Copying was blocked. Press and hold the text instead.'); return false; } }
+const markSent = (o, key) => { delete drafts[o.id + key]; save(o.id, { sent: { [key]: now() } }, 'Opened or copied: ' + C.T[key].name); };
+function msgBlock(o, key, closed) {
+  const s = SF(o), f = C.fill(key, o, s), dk = o.id + key, to = key === 'tailor' ? s.tailorPhone : o.phone, wa = C.phoneIntl(to);
+  if (drafts[dk] && drafts[dk].base !== f.text) delete drafts[dk];
+  const val = drafts[dk] ? drafts[dk].text : f.text, link = t => 'https://wa.me/' + wa + '?text=' + encodeURIComponent(t);
+  const a = wa && key !== 'comment' && h('a', { className: 'btn main', href: link(val), target: '_blank', rel: 'noopener', onclick: () => setTimeout(() => markSent(o, key), 400) }, 'Open in WhatsApp');
+  const ta = h('textarea', { value: val, rows: Math.min(16, val.split('\n').reduce((n, l) => n + 1 + Math.floor(l.length / 44), 1)), 'aria-label': C.T[key].name, oninput: () => { drafts[dk] = { base: f.text, text: ta.value }; if (a) a.href = link(ta.value); } });
+  const stop = f.missing.length && !drafts[dk];
+  const body = [ta, f.missing.length ? h('p', { className: 'warn' }, 'Still missing: ' + [...new Set(f.missing)].join(', ') + '.') : null,
+    h('div', { className: 'acts' }, !stop && a, btn('Copy', async () => { if (await copy(ta.value)) markSent(o, key); }, !a ? 'main' : '', { disabled: !!stop }),
+      !a && key !== 'comment' && o.handle && !o.practice && key !== 'tailor' && h('a', { className: 'btn', href: 'https://www.tiktok.com/@' + encodeURIComponent(o.handle), target: '_blank', rel: 'noopener' }, 'Open on TikTok'))];
+  const when = (o.sent || {})[key];
+  const same = C.todo(o, s)[1] === C.T[key].name, head = (same ? '' : C.T[key].name) + (when ? (same ? 'Done ' : ', done ') + C.day(when) : '');
+  return closed ? h('details', {}, h('summary', {}, C.T[key].name + (when ? ', done ' + C.day(when) : '')), body) : h('div', {}, head ? h('p', { className: 'small', style: 'margin:0 0 6px' }, head) : null, body);
+}
+
+/* ---------- dialogs ---------- */
+const dlg = $('#dlg'), closeDlg = () => dlg.close();
+function ask(title, body, ...acts) { dlg.replaceChildren(h('h2', {}, title), ...body, h('div', { className: 'acts' }, ...acts, btn('Cancel', closeDlg))); dlg.showModal(); }
+const field = (label, el) => h('label', {}, label, el);
+
+$('#add').addEventListener('click', () => {
+  const ta = h('textarea', { id: 'addtext', rows: 7, placeholder: '@first.buyer\n@second.buyer' });
+  ask('Add buyers', [h('p', {}, 'Paste TikTok names, one per line. Or paste the whole reply a buyer sent with their size.'), ta], btn('Add', () => {
+    const text = ta.value.trim(); if (!text) return;
+    const r = C.readMessage(text, S().colours);
+    if (r.found >= 2 || (r.data.name && r.found)) {
+      const d = r.data, ph = C.phoneIntl(d.phone), hit = live().find(o => (d.handle && o.handle && o.handle.toLowerCase() === d.handle.toLowerCase()) || (ph && C.phoneIntl(o.phone) === ph));
+      const id = hit ? hit.id : create({}); applyMessage(id, r); closeDlg(); toast(hit ? 'Added to ' + C.label(hit) : 'Added'); go('o-' + id); return;
+    }
+    const names = C.readHandles(text), fresh = names.filter(n => !orders.some(o => (o.handle || '').toLowerCase() === n.toLowerCase()));
+    if (!names.length) { toast("I couldn't find a TikTok name in that. Put one on each line."); return; }
+    fresh.forEach(n => create({ handle: n })); closeDlg(); render(); toast(fresh.length + ' added' + (names.length > fresh.length ? ', ' + (names.length - fresh.length) + ' already there' : ''));
+  }, 'main'));
+});
+function applyMessage(id, r) {
+  const o = get(id), d = Object.assign({}, r.data); if (d.consent) d.consentAt = now(); if (d.phone && !C.phoneIntl(d.phone)) delete d.phone;
+  const next = merge(o, d), move = o.stage === 'waitlist' && C.isSized(next); if (move) d.stage = 'sized';
+  fieldSig = ''; save(id, d, r.found + ' of 4 measurements read from the message' + (move ? '. Moved to Sized' : ''));
+}
+function payDialog(o) {
+  const due = o.inv.total - C.paidTotal(o), first = C.paidTotal(o) ? due : o.inv.dueNow;
+  const amt = h('input', { id: 'pay-amt', inputMode: 'numeric', value: first }), dt = h('input', { id: 'pay-date', type: 'date', value: fmtInput(new Date()) }), how = h('select', { id: 'pay-how' }, h('option', {}, 'Bank transfer'), h('option', {}, 'Payment link'), h('option', {}, 'Cash'));
+  ask('Record the payment', [h('p', {}, 'Open your bank app and look for ' + C.money(first) + ' with the reference ' + o.inv.no + '. Go by the app, never by a screenshot.'), h('div', { className: 'grid' }, field('Amount in naira', amt), field('Date', dt), h('div', { className: 'full' }, field('How', how)))],
+    btn('The money is in', () => {
+      const a = C.num(amt.value); if (!a || !dt.value) { toast('Add the amount and the date.'); return; }
+      const at = fromInput(dt.value), pays = (o.payments || []).concat({ amount: a, at, how: how.value }), total = pays.reduce((n, p) => n + p.amount, 0), p = { payments: pays };
+      if (o.stage === 'unpaid' && total >= o.inv.dueNow) { p.stage = 'paid'; p.readyBy = C.addDays(at, o.inv.makeDays); }
+      closeDlg(); fieldSig = ''; save(o.id, p, C.money(a) + ' received by ' + how.value.toLowerCase());
+      if (o.stage === 'unpaid' && total < o.inv.dueNow) toast(C.money(o.inv.dueNow - total) + ' still to come before you start.');
+      if (total > o.inv.total) toast('That is ' + C.money(total - o.inv.total) + ' more than the invoice.');
+    }, 'main'));
+}
+function lateDialog(o) {
+  const dt = h('input', { id: 'late-date', type: 'date', value: fmtInput(o.readyBy || new Date()) });
+  ask("We're late", [h('p', {}, 'Agree the new date with the tailor first.'), field('New ready date', dt)], btn('Set the date', () => { if (!dt.value) return; closeDlg(); save(o.id, { readyBy: fromInput(dt.value), lateMsg: true, sent: { late: null } }, 'New ready date: ' + C.day(fromInput(dt.value))); }, 'main'));
+}
+function refundDialog(o) {
+  const paid = C.paidTotal(o), cut = !['paid'].includes(o.stage), a = h('input', { id: 'ref-amt', inputMode: 'numeric', value: paid });
+  ask('Refund', [h('p', {}, 'They paid ' + C.money(paid) + '. ' + (cut ? 'If the pair is late, faulty or wrong, refund all of it. If they changed their mind after cutting, you can keep what the fabric and sewing cost.' : "Cutting hasn't started, so refund all of it.")), field('Refund in naira', a)],
+    btn('Agree the refund', () => { const n = C.num(a.value); if (!n || n > paid) { toast('The refund has to be between ₦1 and ' + C.money(paid) + '.'); return; } closeDlg(); save(o.id, { refund: n, stage: 'refund', sent: { refund: null, refunded: null } }, 'Refund of ' + C.money(n) + ' agreed'); }, 'main'));
+}
+function removeDialog(o) {
+  const m = C.fill('removed', o, SF(o)).text;
+  ask('Delete ' + C.label(o) + '?', [h('p', {}, 'This deletes the name, number, address and measurements for good.'), !o.practice && h('p', { className: 'small' }, 'If they asked to come off the list, copy this first: "' + m + '"')].filter(Boolean),
+    btn('Delete for good', () => { closeDlg(); orders = orders.filter(x => x !== o); write('orders/' + o.id, 'delete'); go('orders'); toast('Deleted'); }, 'main'), !o.practice && btn('Copy the message', () => copy(m)));
+}
+function release(o) { save(o.id, { stage: 'sized', inv: null, released: o.inv.no, sent: { invoice: null, remind: null, release: null } }, 'Place released. Invoice ' + o.inv.no + ' is no longer valid'); }
+async function invoicePdf(o) {
+  try {
+    for (const f of ['fonts.js', 'jspdf.umd.min.js', 'invoice.js'].map(x => '/trouser-files/' + x)) if (!document.querySelector(`script[src="${f}"]`)) await new Promise((ok, no) => { const s = h('script', { src: f, onload: ok, onerror: () => { s.remove(); no(new Error(f)); } }); document.body.append(s); });
+    const blob = window.drawInvoice(o, SF(o)).output('blob');
+    await downloads.save({ filename: docWord(o) + ' ' + o.inv.no + '.pdf', data: blob }); toast('Saved. Attach it in the chat.');
+  } catch (e) { console.error(e); if (e && e.code === 'declined') return; toast("The PDF didn't save. Screenshot the invoice instead."); }
+}
+
+/* ---------- one order ---------- */
+const stateSelect = (o, id, onchange) => h('select', { id, onchange }, h('option', { value: '' }, 'Choose'), C.STATES.map(x => h('option', { value: x, selected: o.state === x }, x)));
+// Says what delivery costs and whether the courier comes to the door.
+function doorBox(o, s) {
+  const r = C.route(o, s); if (!r) return null;
+  const fee = C.sums(o, s).fee, pick = h('select', { id: 'ndoor', onchange: () => { fieldSig = ''; save(o.id, { door: pick.value }); } }, [['', 'Go by the list'], ['door', 'To the door'], ['centre', 'They collect from a centre']].map(([v, n]) => h('option', { value: v, selected: (o.door || '') === v }, n)));
+  return h('div', { style: 'margin-top:12px' }, h('p', { style: 'margin:0' }, h('b', {}, fee ? C.money(fee) : 'Free'), ' with ' + r.courier + (r.how === 'door' ? ', to the door.' : r.how ? ', collected from a centre.' : '. Add the city to see if it goes to the door.')),
+    r.how === 'centre' && !r.checked ? h('p', { className: 'warn' }, o.city + " isn't on the list of places where " + r.courier + ' delivers to the door. Ask them, then tell the buyer before they pay.') : null,
+    r.how && r.courier === C.GIG ? h('details', { open: !!o.door }, h('summary', {}, 'GIG told you something different?'), pick) : null);
+}
+const docWord = o => C.paidTotal(o) ? 'Receipt' : 'Invoice';
+const bar = o => { const i = C.STAGES.findIndex(s => s.k === o.stage); return i < 0 ? null : h('div', { className: 'bar', role: 'img', 'aria-label': 'Stage ' + (i + 1) + ' of ' + C.STAGES.length }, C.STAGES.map((s, n) => h('i', { className: n <= i ? 'on' : '' }))); };
+function invoiceCard(o) {
+  const v = o.inv, paid = C.paidTotal(o), left = Math.max(0, v.total - paid), dl = (a, b, c) => [h('dt', { className: c || '' }, a), h('dd', { className: c || '' }, b)];
+  return h('div', {}, h('div', { className: 'inv' }, h('header', {}, h('span', { className: 'num' }, SF(o).brand), h('span', {}, docWord(o) + ' ' + v.no)),
+    h('div', { className: 'in' }, h('b', {}, v.name), h('br'), C.longDay(v.at) + (left ? ', pay by ' + C.day(v.payBy) : ''),
+      h('dl', {}, v.items.map(i => dl(i.qty + ' × ' + i.colour + ' trousers', C.money(v.price * i.qty))), dl(h('span', {}, 'Delivery: ' + v.zone, v.how ? h('small', { style: 'display:block' }, v.how) : null), v.fee ? C.money(v.fee) : 'Free'), dl('Total', C.money(v.total), 'tot'),
+        paid ? [dl('Paid', C.money(paid)), left ? dl('Left to pay', C.money(left)) : null] : v.balance ? [dl('Pay now', C.money(v.dueNow)), dl('Before delivery', C.money(v.balance))] : null),
+      left && v.account.number ? h('div', {}, h('div', { className: 'acct' }, v.account.number), v.account.bank + (v.account.name ? ', ' + v.account.name : '')) : null, left && v.payLink ? h('div', { style: 'overflow-wrap:anywhere' }, 'Pay here: ' + v.payLink) : null)),
+    h('div', { className: 'acts' }, downloads ? btn('Save as PDF', () => invoicePdf(o)) : h('p', { className: 'small' }, 'Screenshot this to send it as a picture.')));
+}
+function renderNext(o) {
+  const s = SF(o), box = [], acts = [], t = C.todo(o, s), sent = o.sent || {}, z = C.sizing(o, s.chart), A = (n, f, c, m) => acts.push(btn(n, f, c, m));
+  const to = (stage, note, more) => () => { fieldSig = ''; save(o.id, Object.assign({ stage }, more), note); if (innerWidth < 900) scrollTo(0, 0); };
+  const M = (k, closed) => box.push(msgBlock(o, k, closed));
+  if (o.lateMsg && ['paid', 'making'].includes(o.stage)) { M('late'); box.push(h('div', { className: 'acts' }, btn('They know about the new date', () => save(o.id, { lateMsg: false })))); }
+  switch (o.stage) {
+    case 'waitlist': {
+      if (C.isSized(o)) { A('Move to Sized', to('sized', 'Moved to Sized'), 'main'); break; }
+      if (sent.ask && C.hoursSince(sent.ask) > 48) M('askagain'); else M('ask', !!sent.ask);
+      const ta = h('textarea', { id: 'paste', rows: 5, value: pasteText[o.id] || '', placeholder: 'Paste the message here', oninput: () => { pasteText[o.id] = ta.value; } });
+      box.push(h('div', { style: 'margin-top:18px' }, h('label', {}, "When the size message comes back, paste it here", ta), h('div', { className: 'acts' },
+        btn('Read the message', () => { const r = C.readMessage(ta.value, s.colours); if (!r.found && !Object.keys(r.data).length) { toast("I couldn't read any numbers. Type them in below."); return; } delete pasteText[o.id]; applyMessage(o.id, r); toast(r.found + ' of 4 measurements read'); }, sent.ask ? 'main' : ''),
+        o.practice && btn('Use a sample message', () => { ta.value = pasteText[o.id] = SAMPLE; }))));
+      if (o.handle) M('comment', true); break;
+    }
+    case 'sized': {
+      if (!s.selling) { M('onlist', !!sent.onlist); break; }
+      if (o.released) M('release', !!sent.release); else M('open', !!sent.open);
+      const st = stateSelect(o, 'nstate', () => { fieldSig = ''; save(o.id, { state: st.value, door: '', centre: '' }); }), ct = h('input', { id: 'ncity', value: o.city || '', onchange: () => { fieldSig = ''; save(o.id, { city: ct.value.trim(), door: '', centre: '' }); } });
+      const need = C.invoiceNeeds(o, s);
+      box.push(h('div', { style: 'margin-top:18px' }, h('p', { style: 'font-weight:600;margin-bottom:8px' }, 'When they say yes, where is it going?'), h('div', { className: 'grid' }, field('State', st), field('City or town', ct)), doorBox(o, s), need.length ? h('p', { className: 'warn' }, 'Before you can make the invoice, add ' + need.join('; ') + '.') : null, C.measureProblems(o).length ? h('p', { className: 'warn' }, C.measureProblems(o).join(' ') + ' Ask before you make the invoice.') : null));
+      A('Make the invoice', () => { if (C.invoiceNeeds(o, s).length) { render({ all: true }); return; } const n = C.nextInvoiceNo(orders, S()), no = o.practice ? 'PRACTICE-1' : C.invoiceCode(n, s); if (!o.practice) saveSettings({ lastInvoice: n }); fieldSig = ''; save(o.id, { stage: 'unpaid', released: null, inv: C.makeInvoice(o, s, no, now()), payments: [], sent: { invoice: null, remind: null } }, 'Invoice ' + no + ' made'); }, sent.open ? 'main' : '', { disabled: need.length > 0 });
+      break;
+    }
+    case 'unpaid': {
+      if (C.invoiceChanged(o, s)) box.push(h('p', { className: 'warn' }, 'The order changed after this invoice was made.'), h('div', { className: 'acts' }, btn('Update the invoice', () => { const need = C.invoiceNeeds(o, s); if (need.length) { toast('First add ' + need.join('; ')); return; } save(o.id, { inv: C.makeInvoice(o, s, o.inv.no, now()), sent: { invoice: null, remind: null } }, 'Invoice ' + o.inv.no + ' updated. Send it again'); }, 'main')));
+      const over = Date.now() > new Date(o.inv.payBy);
+      M('invoice', !!sent.invoice); if (sent.invoice && !over) M('remind', !(C.hoursSince(sent.invoice) > 24) || !!sent.remind); if (over) box.push(h('p', {}, 'The time on this invoice has run out. Check your bank app one last time, then release the place.')); 
+      A('Record the payment', () => payDialog(o), sent.invoice && !over ? 'main' : ''); A('Release the place', () => { if (C.paidTotal(o)) { toast('They have paid part of it. Use Refund below.'); return; } release(o); }, over ? 'main' : ''); break;
+    }
+    case 'paid': M('paid', !!sent.paid); M('tailor', !sent.paid); A('The tailor has it', to('making', 'Given to the tailor'), sent.paid && sent.tailor ? 'main' : ''); break;
+    case 'making': box.push(h('p', {}, 'When you collect it, lay the pair flat and measure it. All the way round, it should be:'), h('p', {}, h('b', {}, 'Waist ' + C.inch(o.waist * 2) + ', hip ' + C.inch(o.hip * 2) + ', thigh ' + C.inch(C.cutThigh(o, s.chart)) + ', inside leg ' + C.inch(o.length))));
+      M('tailor', true); A('Checked and ready', to('checked', 'Checked against the measurements'), 'main'); break;
+    case 'checked': {
+      const left = o.inv.total - C.paidTotal(o);
+      if (left > 0) { M('balance'); A('Record the balance', () => payDialog(o), 'main'); break; }
+      M('ready', !!sent.ready);
+      const c = h('input', { id: 'ncourier', value: o.courier || (o.inv && o.inv.courier) || '', placeholder: C.GIG, onchange: () => save(o.id, { courier: c.value.trim() }) }), tr = h('input', { id: 'ntrack', value: o.tracking || '', onchange: () => save(o.id, { tracking: tr.value.trim() }) }), cen = h('input', { id: 'ncentre', value: o.centre || '', onchange: () => save(o.id, { centre: cen.value.trim() }) });
+      box.push(h('div', { className: 'grid', style: 'margin-top:16px' }, field('Courier', c), field('Waybill number or order ID', tr), C.route(o, s).how === 'centre' ? h('div', { className: 'full' }, field('Which ' + C.GIG + ' centre', cen)) : null));
+      A('It has gone out', () => { if (!c.value.trim()) { toast('Add the courier first.'); c.focus(); return; } if (/gig|fez/i.test(c.value) && !tr.value.trim()) { toast('Add the waybill number, so you and the buyer can track it.'); tr.focus(); return; } to('sent', 'Sent with ' + c.value.trim() + (tr.value.trim() ? ', ' + tr.value.trim() : ''), { courier: c.value.trim(), tracking: tr.value.trim() })(); }, 'main'); break;
+    }
+    case 'sent': M('sent', !!sent.sent); A('It arrived', to('done', 'Delivered'), sent.sent ? 'main' : ''); break;
+    case 'done': M('fitcheck', !!sent.fitcheck); M('photo', !sent.fitcheck || !!sent.photo); break;
+    case 'fixing': M(o.fault === 'ours' ? 'fixours' : 'fixbuyer', !!sent[o.fault === 'ours' ? 'fixours' : 'fixbuyer']); A('Fixed and ready', to('checked', 'Fixed and checked again', { courier: '', tracking: '', sent: { ready: null, sent: null, fitcheck: null, photo: null } }), 'main'); break;
+    case 'refund': M('refund', !!sent.refund); M('refunded', !sent.refund); A('The refund is sent', to('closed', 'Refund of ' + C.money(o.refund) + ' sent', { closedWhy: 'Refunded ' + C.money(o.refund) }), sent.refund ? 'main' : ''); break;
+    default: box.push(h('p', {}, o.closedWhy || 'This order is closed.'), msgBlockIf(o, 'refunded')); A('Open it again as a new order', () => { fieldSig = ''; save(o.id, { stage: C.isSized(o) ? 'sized' : 'waitlist', inv: null, payments: [], refund: null, readyBy: null, courier: '', tracking: '', sent: Object.fromEntries(Object.keys(sent).map(k => [k, null])) }, 'Opened again'); });
+  }
+  return h('section', { className: 'next' }, h('h3', {}, t[1]), box, acts.length ? h('div', { className: 'acts' }, acts) : null);
+}
+const msgBlockIf = (o, k) => o.refund ? msgBlock(o, k, true) : null;
+function renderTrouble(o) {
+  const b = [], paid = C.paidTotal(o) > 0;
+  if (['paid', 'making', 'checked'].includes(o.stage)) b.push(btn("We're late", () => lateDialog(o)));
+  if (['sent', 'done'].includes(o.stage)) b.push(btn("Doesn't fit: our mistake", () => save(o.id, { stage: 'fixing', fault: 'ours', sent: { fixours: null } }, "Doesn't match the invoice. Our mistake")), btn("Doesn't fit: their number was off", () => save(o.id, { stage: 'fixing', fault: 'buyer', sent: { fixbuyer: null } }, 'A measurement was off. One free adjustment')));
+  if (paid && !['refund', 'closed'].includes(o.stage)) b.push(btn('They want a refund', () => refundDialog(o)));
+  if (!paid || o.practice || o.stage === 'closed') b.push(btn('Delete this buyer', () => removeDialog(o)));
+  const ok = C.ALL.filter(s => o.inv || ['waitlist', 'sized', 'closed'].includes(s.k)), sel = h('select', { id: 'fixstage', onchange: () => { fieldSig = ''; save(o.id, { stage: sel.value }, 'Stage changed by hand to ' + C.stageName(sel.value)); } }, ok.map(s => h('option', { value: s.k, selected: s.k === o.stage }, s.name)));
+  return h('section', {}, h('details', {}, h('summary', {}, 'Something went wrong'), h('div', { className: 'acts', style: 'margin:4px 0 14px' }, b), field('Pressed the wrong button? Set the stage by hand', sel)),
+    h('details', {}, h('summary', {}, 'History'), h('ul', { className: 'hist' }, (o.history || []).slice().reverse().map(x => h('li', {}, h('time', {}, new Date(x.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })), ' ', x.text)))));
+}
+const FIELDS = ['name', 'handle', 'phone', 'state', 'city', 'address', 'usual', 'waist', 'hip', 'thigh', 'length', 'fit', 'height', 'fee', 'price', 'notes', 'consent', 'items'];
+const sig = o => o.id + JSON.stringify(FIELDS.map(k => o[k] == null ? '' : o[k]));
+function renderFields(o) {
+  const s = SF(o);
+  const put = (k, v) => { save(o.id, { [k]: v }, null, { keepFields: true }); fieldSig = sig(get(o.id)); };
+  const inp = (label, k, opt = {}) => { const e = h(opt.area ? 'textarea' : 'input', Object.assign({ id: 'f-' + k, value: o[k] == null ? '' : o[k], rows: opt.area, onchange: () => put(k, opt.num ? C.num(e.value) : k === 'handle' ? C.cleanHandle(e.value) : e.value.trim()) }, opt.p)); return h('div', { className: opt.full ? 'full' : '' }, field(label, e)); };
+  const dec = { inputMode: 'decimal' }, cols = [...new Set(s.colours.concat((o.items || []).map(i => i.colour)))];
+  const qty = cols.map(c => { const n = () => ((get(o.id).items || []).find(i => i.colour === c) || { qty: 0 }).qty, out = h('output', {}, n());
+    const set = d => { const v = Math.max(0, Math.min(9, n() + d)); put('items', (get(o.id).items || []).filter(i => i.colour !== c).concat(v ? [{ colour: c, qty: v }] : []).sort((a, b) => cols.indexOf(a.colour) - cols.indexOf(b.colour))); out.textContent = v; };
+    return h('div', {}, c, h('span', {}, btn('−', () => set(-1), '', { 'aria-label': 'One less ' + c }), out, btn('+', () => set(1), '', { 'aria-label': 'One more ' + c }))); });
+  const fit = h('select', { id: 'f-fit', onchange: () => put('fit', fit.value) }, ['Relaxed', 'Closer'].map(f => h('option', { selected: (o.fit || 'Relaxed') === f }, f)));
+  const state = stateSelect(o, 'f-state', () => put('state', state.value));
+  const con = h('input', { type: 'checkbox', id: 'f-consent', checked: !!o.consent, onchange: () => put('consent', con.checked) });
+  return [h('h3', {}, 'Trousers'), h('div', { className: 'qty' }, qty),
+    h('div', { className: 'grid', style: 'margin-top:14px' }, inp('Waist, flat', 'waist', { num: 1, p: dec }), inp('Hip, flat', 'hip', { num: 1, p: dec }), inp('Thigh, flat', 'thigh', { num: 1, p: dec }), inp('Inside leg', 'length', { num: 1, p: dec }), inp('Usual size', 'usual', { num: 1, p: dec }), h('div', {}, field('Fit', fit))),
+    h('div', { id: 'sizebox' }),
+    h('h3', { style: 'margin-top:20px' }, 'Buyer'), h('div', { className: 'grid' }, inp('Name', 'name'), inp('TikTok name', 'handle'), inp('WhatsApp number', 'phone', { p: { type: 'tel' } }), h('div', {}, field('State', state)), inp('City or town', 'city'), inp('Delivery fee, if different', 'fee', { num: 1, p: { inputMode: 'numeric', placeholder: '0 if they collect from you' } }), inp('Full address and a landmark', 'address', { area: 2, full: 1 }), inp('Notes', 'notes', { area: 2, full: 1 })),
+    h('label', { className: 'check' }, con, 'They said yes to messages')];
+}
+function renderSize(o) {
+  const z = C.sizing(o, SF(o).chart), bad = C.measureProblems(o), box = $('#sizebox'); if (!box) return;
+  box.replaceChildren(...[z && h('div', { className: 'size' }, h('span', { className: 'num' }, z.size || '?'), h('div', {}, h('b', {}, z.size ? 'Base size from the chart' : 'Outside the chart'), z.notes.map(n => h('div', { className: 'small' }, n)))), bad.length ? h('p', { className: 'warn' }, bad.join(' ')) : null].filter(Boolean));
+}
+function renderDetail(opt = {}) {
+  const box = $('#detail'), o = openId && get(openId); box.hidden = !openId; if (!openId) { box.replaceChildren(); return; }
+  if (!o) { box.replaceChildren(h('section', {}, h('p', {}, haveOrders ? "This order isn't here any more." : 'Opening the order…'), btn('All orders', () => go('orders')))); fieldSig = ''; return; }
+  let F = $('#d-fields'); const focus = document.activeElement;
+  if (!F || box.dataset.id !== o.id) { box.dataset.id = o.id; box.replaceChildren(h('section', { className: 'dhead', id: 'd-head' }), h('div', { id: 'd-next' }), h('div', { id: 'd-inv' }), h('section', { id: 'd-fields' }), h('div', { id: 'd-trouble' })); F = $('#d-fields'); fieldSig = ''; $('#d-next').addEventListener('focusout', e => { if (['TEXTAREA', 'INPUT'].includes(e.target.tagName)) render({ keepFields: true }); }); }
+  const contact = [o.practice && 'Made-up details', o.handle && '@' + o.handle, o.phone, C.place(o)].filter(Boolean).join(', ');
+  $('#d-head').replaceChildren(...[btn('← All orders', () => go('orders'), 'link back'), h('h2', {}, C.label(o)), h('div', {}, contact), bar(o), h('b', {}, C.stageName(o.stage)), o.readyBy && ['paid', 'making', 'checked'].includes(o.stage) ? ', ready by ' + C.day(o.readyBy) : ''].filter(Boolean));
+  const N = $('#d-next'), inside = N.contains(focus);
+  if (!inside || !['TEXTAREA', 'INPUT'].includes(focus.tagName) || opt.all) {
+    N.replaceChildren(renderNext(o));
+    if (inside) { const again = focus.id && document.getElementById(focus.id), t = again || N.querySelector('h3'); if (!again) t.tabIndex = -1; t.focus({ preventScroll: true }); }
+  }
+  $('#d-inv').replaceChildren(...(o.inv ? [h('section', { className: 'sec' }, invoiceCard(o))] : []));
+  if (!opt.keepFields && fieldSig !== sig(o) && !F.contains(focus)) { F.replaceChildren(...renderFields(o)); fieldSig = sig(o); }
+  renderSize(o);
+  const tr = $('#d-trouble'), was = [...tr.querySelectorAll('details')].map(d => d.open); tr.replaceChildren(renderTrouble(o)); tr.querySelectorAll('details').forEach((d, i) => { d.open = !!was[i]; });
+}
+function draw(opt) { $('#brand').textContent = haveSettings ? S().brand + ' orders' : 'Order book'; renderList(); renderDetail(opt); }
+$('#search').addEventListener('input', e => { query = e.target.value; renderList(); });
+
+/* ---------- setup ---------- */
+function shopTexts(s) {
+  return [
+    ['Greeting, sent by itself', `Hi, welcome to ${s.brand}. We make trousers cut to your own size. ${s.selling ? "Send me your size and I'll reply with the price and the ready date." : "Orders aren't open yet, but you can join the list. There's nothing to pay now."}\n\n${C.howTo(s)}`],
+    ['/size', C.howTo(s)],
+    ['/price', s.price ? `Each pair is ${C.money(s.price)}, plus delivery. I'll send an invoice with the full total before you pay anything.` : "I'll share the price when orders open, with photos of the real pair. There's nothing to pay before then."],
+    ['/wrong', "If the pair doesn't match your invoice, we fix it, remake it or refund you. If a number you sent was off, we adjust it once for free and you pay for delivery."],
+  ];
+}
+function renderSetup() {
+  const v = $('#view-setup'); if (!haveSettings) { v.replaceChildren(h('p', { className: 'empty' }, 'Opening your setup…')); return; }
+  const s = S();
+  const put = p => saveSettings(p).then(() => toast('Saved'));
+  const inp = (label, get, set, p = {}) => { const e = h(p.rows ? 'textarea' : 'input', Object.assign({ value: get == null ? '' : get, onchange: () => put(set(p.n ? C.num(e.value) : e.value.trim())) }, p)); return field(label, e); };
+  const n = { n: 1, inputMode: 'numeric' }, chk = h('input', { type: 'checkbox', id: 's-sell', checked: !!s.selling, onchange: () => { put({ selling: chk.checked }); render(); renderSetup(); } });
+  const plan = h('select', { id: 's-plan', onchange: () => { put({ payPlan: plan.value }); renderSetup(); } }, h('option', { value: 'full', selected: s.payPlan === 'full' }, 'Full payment first'), h('option', { value: 'deposit', selected: s.payPlan === 'deposit' }, 'Part first, the rest before delivery'));
+  const need = [!s.price && 'your price', !s.makeDays && 'days to make a pair', !(s.account.bank && s.account.number) && !s.payLink && 'your bank account'].filter(Boolean);
+  const from = h('select', { id: 's-from', onchange: () => { put({ sendFrom: from.value }); renderSetup(); } }, Object.keys(C.ROUTES).map(x => h('option', { selected: x === s.sendFrom }, x)));
+  const zones = C.ROUTES[s.sendFrom].map((z, i) => h('div', {}, inp(z.zone + ', ₦', ((s.fees[s.sendFrom] || {})[z.zone]) ?? z.fee, x => ({ fees: { [s.sendFrom]: { [z.zone]: x } } }), { id: 'z-f' + i, n: 1, inputMode: 'numeric' }), h('p', { className: 'small', style: 'margin:3px 0 0' }, z.courier)));
+  const known = live().filter(o => o.state), lag = known.filter(o => o.state === 'Lagos').length;
+  const chart = h('div', { className: 'chart' }, h('table', {}, h('thead', {}, h('tr', {}, ['Size', 'Waist', 'Hip', 'Thigh', 'Hem'].map(x => h('th', {}, x)))), h('tbody', {}, s.chart.map((r, i) => h('tr', {}, ['size', 'waist', 'hip', 'thigh', 'hem'].map(k => h('td', {}, h('input', { id: 'c-' + k + i, value: r[k], inputMode: 'decimal', 'aria-label': k + ', size ' + r.size, onchange: e => { const x = C.num(e.target.value); if (x) put({ chart: S().chart.map((y, j) => j === i ? Object.assign({}, y, { [k]: x }) : y) }); } }))))))));
+  const tpls = Object.keys(C.T).map(k => { const ta = h('textarea', { id: 't-' + k, rows: 6, value: s.tpl[k] || C.T[k].text, 'aria-label': C.T[k].name, onchange: () => put({ tpl: { [k]: ta.value.trim() === C.T[k].text ? '' : ta.value.trim() } }) }); return h('details', {}, h('summary', {}, C.T[k].name), ta, btn('Put the first version back', () => { ta.value = C.T[k].text; put({ tpl: { [k]: '' } }); }, 'link')); });
+  v.replaceChildren(h('div', { className: 'setup' },
+    h('div', {},
+      h('fieldset', {}, h('legend', {}, 'Your shop'), h('div', { className: 'grid' }, inp('Brand name', s.brand, x => ({ brand: x || 'Wexley' }), { id: 's-brand' }), inp('Your WhatsApp', s.whatsapp, x => ({ whatsapp: x }), { id: 's-wa', type: 'tel' }), inp("Tailor's WhatsApp", s.tailorPhone, x => ({ tailorPhone: x }), { id: 's-tailor', type: 'tel' }), h('div', { className: 'full' }, inp('Colours, with commas between', s.colours.join(', '), x => ({ colours: x.split(',').map(c => c.trim()).filter(Boolean) }), { id: 's-col' })))),
+      h('fieldset', {}, h('legend', {}, 'Selling'), h('label', { className: 'check' }, chk, 'Orders are open'), need.length ? h('p', { className: 'warn', style: 'margin-bottom:12px' }, 'Before you open orders, add ' + need.join(', ') + '.') : null,
+        h('div', { className: 'grid' }, inp('Price of one pair, ₦', s.price, x => ({ price: x }), Object.assign({ id: 's-price' }, n)), inp('Days to make a pair', s.makeDays, x => ({ makeDays: x }), Object.assign({ id: 's-days' }, n)), h('div', { className: 'full' }, field('Payment', plan)), s.payPlan === 'deposit' ? inp('Percent paid first', s.depositPct, x => ({ depositPct: Math.min(100, Math.max(10, x || 70)) }), Object.assign({ id: 's-pct' }, n)) : null, inp('Hours to pay an invoice', s.payHours, x => ({ payHours: x || 48 }), Object.assign({ id: 's-hours' }, n)))),
+      h('fieldset', {}, h('legend', {}, 'Where buyers pay'), h('div', { className: 'grid' },  inp('Bank', s.account.bank, x => ({ account: { bank: x } }), { id: 's-bank' }), inp('Account number', s.account.number, x => ({ account: { number: x } }), { id: 's-acc', inputMode: 'numeric' }), h('div', { className: 'full' }, inp('Account name', s.account.name, x => ({ account: { name: x } }), { id: 's-accname' })), h('div', { className: 'full' }, inp('Card payment link, if you have one', s.payLink, x => ({ payLink: x }), { id: 's-link', type: 'url' })))),
+      h('fieldset', {}, h('legend', {}, 'Delivery fees'), field('You send from', from), h('p', { className: 'small', style: 'margin:10px 0 12px' }, 'These are suggested fees, from quotes read on 27 December 2026. Change any of them, and check them again each month. The order picks the fee from the buyer\u2019s state.'), h('div', { className: 'grid' }, zones), h('p', { className: 'small', style: 'margin:12px 0 0' }, known.length ? lag + ' of ' + known.length + ' buyers so far are in Lagos. ' : '', 'If more than about 1 in 4 orders go to Lagos, sending from Ibadan costs less overall.'))),
+    h('div', {},
+      h('fieldset', {}, h('legend', {}, 'Paste into WhatsApp Business'), h('p', { className: 'small' }, 'In the app, find Greeting message and Quick replies under the business tools.'), shopTexts(s).map(([t, x]) => h('div', { className: 'copy' }, h('b', {}, t), h('pre', {}, x), btn('Copy', () => copy(x))))),
+      h('fieldset', {}, h('legend', {}, 'Size chart'), h('p', { className: 'small' }, "Finished trousers, in inches, all the way round. Correct it with your tailor before anyone pays."), chart, h('label', { className: 'check', style: 'margin-top:10px' }, h('input', { type: 'checkbox', id: 's-chart', checked: !!s.chartChecked, onchange: e => put({ chartChecked: e.target.checked }) }), 'My tailor has checked this chart')),
+      h('fieldset', {}, h('legend', {}, 'Terms on the invoice'), inp('One per line', s.terms, x => ({ terms: x }), { id: 's-terms', rows: 11 })),
+      h('fieldset', {}, h('legend', {}, 'Message wording'), h('p', { className: 'small' }, 'Words in {brackets} fill in from the order. Keep them as they are.'), tpls),
+      h('fieldset', {}, h('legend', {}, 'Practice, backup and sign out'), h('p', { className: 'small' }, 'A practice order uses made-up prices and a made-up account. It never counts in your totals.'), h('div', { className: 'acts' }, btn('Start a practice order', practice), btn('Save all orders as a sheet', exportCsv), h('form', { method: 'post', action: document.body.dataset.base + '/logout' }, h('button', { type: 'submit', style: 'width:100%' }, 'Sign out')))))));
+}
+async function exportCsv() {
+  const cols = ['name', 'handle', 'phone', 'stage', 'colours', 'waist', 'hip', 'thigh', 'length', 'fit', 'state', 'city', 'address', 'invoice', 'total', 'paid', 'readyBy', 'courier', 'tracking', 'created', 'notes'];
+  const cell = x => { let t = String(x == null ? '' : x); if (/^[=+\-@\t]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
+  const rows = live().map(o => cols.map(c => cell(c === 'stage' ? C.stageName(o.stage) : c === 'colours' ? C.itemText(o) : c === 'invoice' ? o.inv && o.inv.no : c === 'total' ? o.inv && o.inv.total : c === 'paid' ? C.paidTotal(o) || '' : o[c])).join(','));
+  try { await downloads.save({ filename: 'orders ' + fmtInput(new Date()) + '.csv', data: '\ufeff' + [cols.join(',')].concat(rows).join('\r\n') }); toast('Saved'); } catch (e) { if (!e || e.code !== 'declined') toast("The sheet didn't save. Try again."); }
+}
+
+/* ---------- messages, sizes and delivery, without opening an order ---------- */
+const sizeIn = { cm: false }, dest = { state: '', city: '' };
+const copyBox = text => h('div', { className: 'copy' }, h('pre', {}, text), btn('Copy', () => copy(text)));
+const tools = {
+  messages() {
+    const s = S(); let n = 0;
+    $('#view-messages').replaceChildren(h('h2', {}, 'What to send, in order'), h('p', {}, 'The words in [brackets] are gaps for you to fill in. To have them filled in for you, copy the message from the buyer’s order.'),
+      h('p', {}, h('a', { href: '#guide' }, 'See how a whole order works')),
+      ...C.FLOW.map(([phase, list]) => h('section', { className: 'flow' }, h('h3', {}, phase), list.map(([k, when]) => h('details', { id: 'm-' + k }, h('summary', {}, h('span', {}, h('b', {}, ++n + '. ' + C.T[k].name), h('small', {}, when))), copyBox(C.blank(k, s)))))),
+      h('p', { className: 'small' }, 'You can change any wording in ', h('a', { href: '#setup' }, 'Setup'), '.'));
+  },
+  sizes() {
+    const s = S(), svg = (tag, at, ...kids) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in at) e.setAttribute(k, at[k]); e.append(...kids); return e; };
+    const T = [['waist', 'Waist', 'Straight across the top, from edge to edge.', [8, 91, 2.5, 2.5]], ['hip', 'Hip', 'Across the widest part, below the pockets. Open any pleats first.', [3, 98, 17, 17]], ['thigh', 'Thigh', 'Across one leg, just below the crotch.', [2, 49, 33, 33]], ['length', 'Inside leg', 'From the crotch down the inside seam to the hem.', [49, 41, 31, 98.5]]];
+    const lines = T.map(([k, , , [x1, x2, y1, y2]], i) => svg('line', { id: 'l-' + k, x1, x2, y1, y2, class: i ? '' : 'on' })), out = h('div', { id: 'sizeout', role: 'status' });
+    const check = () => {
+      const o = { fit: sizeIn.fit }; T.forEach(([k]) => { const v = C.num(sizeIn[k]); o[k] = v && sizeIn.cm ? Math.round(v / 2.54 * 4) / 4 : v; });
+      const bad = C.measureProblems(o), z = !bad.length && C.sizing(o, s.chart);
+      out.replaceChildren(...[bad.length ? h('p', { className: 'warn' }, bad.join(' ')) : null, z ? h('div', { className: 'size' }, h('span', { className: 'num' }, z.size || '?'), h('div', {}, h('b', {}, z.size ? 'Base size from the chart' : 'Outside the chart'), z.notes.map(x => h('div', { className: 'small' }, x)))) : null,
+        z && o.thigh && o.length ? h('p', { className: 'ok' }, 'Finished pair, all the way round: waist ' + C.inch(o.waist * 2) + ', hip ' + C.inch(o.hip * 2) + ', thigh ' + C.inch(C.cutThigh(o, s.chart)) + '. Inside leg ' + C.inch(o.length) + '. All in inches.') : null].filter(Boolean));
+    };
+    const unit = h('select', { id: 'z-unit', onchange: () => { sizeIn.cm = unit.value === 'cm'; check(); } }, h('option', { value: 'in' }, 'Inches'), h('option', { value: 'cm', selected: sizeIn.cm }, 'Centimetres'));
+    const fit = h('select', { id: 'z-fit', onchange: () => { sizeIn.fit = fit.value; check(); } }, ['Relaxed', 'Closer'].map(f => h('option', { selected: sizeIn.fit === f }, f)));
+    $('#view-sizes').replaceChildren(h('h2', {}, 'How to measure'), h('p', {}, 'Use a pair that already fits, not the body and not stretchy jeans. Zip and button it, lay it flat, and measure straight across. The book does the doubling.'),
+      h('div', { className: 'tape' }, h('div', { className: 'pic' }, h('img', { src: '/trouser-files/flat.webp', alt: 'Beige trousers laid flat, with lines showing where to measure' }), svg('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none', 'aria-hidden': 'true' }, ...lines)),
+        h('div', {}, h('div', { className: 'grid' }, field('Unit', unit), field('Fit', fit)), T.map(([k, n, tip], i) => h('div', { className: 'f' }, h('label', { htmlFor: 'z-' + k }, n), h('p', { id: 'z-' + k + '-t', className: 'small' }, tip), h('input', { id: 'z-' + k, inputMode: 'decimal', value: sizeIn[k] || '', 'aria-describedby': 'z-' + k + '-t', onfocus: () => lines.forEach((l, j) => l.classList.toggle('on', i === j)), oninput: e => { sizeIn[k] = e.target.value; check(); } }))), out,
+          h('p', { className: 'small' }, 'Nothing here is saved. To keep a buyer’s numbers, put them in the order.'))),
+      h('h2', {}, 'Send this to a buyer'), h('p', {}, 'They copy it, fill it in and send it back. Paste the reply into their order and the book reads it.'), copyBox(C.howTo(s)),
+      h('h2', {}, 'Size chart ', s.chartChecked ? null : h('span', { className: 'tag' }, 'Draft')), h('p', {}, s.chartChecked ? 'Finished trousers, in inches, all the way round.' : 'Finished trousers, in inches, all the way round. This is a draft until your tailor corrects it.'),
+      h('div', { className: 'chart read' }, h('table', {}, h('thead', {}, h('tr', {}, ['Size', 'Waist', 'Hip', 'Thigh', 'Hem'].map(x => h('th', {}, x)))), h('tbody', {}, s.chart.map(r => h('tr', {}, ['size', 'waist', 'hip', 'thigh', 'hem'].map(k => h('td', {}, k === 'size' ? h('b', {}, r[k]) : r[k]))))))),
+      h('p', { className: 'small', style: 'margin-top:10px' }, 'You can change the chart in ', h('a', { href: '#setup' }, 'Setup'), '.')); check();
+  },
+  delivery() {
+    const s = S(), out = h('div', { id: 'feeout', 'aria-live': 'polite' });
+    const show = () => {
+      if (!dest.state) { out.replaceChildren(h('p', { className: 'empty' }, 'Pick a state to see the fee.')); return; }
+      const R = Object.keys(C.ROUTES).map(from => ({ from, r: C.route(dest, Object.assign({}, s, { sendFrom: from })) })), low = Math.min(...R.map(x => x.r.fee)), same = R.every(x => x.r.fee === low);
+      out.replaceChildren(h('div', { className: 'cards' }, R.map(({ from, r }) => {
+        const how = r.how === 'door' ? 'To the door' : r.how ? 'They collect it from a centre' : 'Add the city to see if it goes to the door', towns = r.courier === C.GIG ? C.doorTowns(dest.state) : [];
+        const text = 'Delivery to ' + C.place(dest) + ' is ' + (r.fee ? C.money(r.fee) : 'free') + '. ' + C.howText(dest, r) + '.';
+        return h('div', {}, h('h3', {}, 'From ' + from), h('p', { className: 'fee num' }, r.fee ? C.money(r.fee) : 'Free'), h('p', {}, h('b', {}, r.courier), h('br'), how), !same && r.fee === low ? h('p', { className: 'ok' }, h('b', {}, 'Cheaper by ' + C.money(Math.max(...R.map(x => x.r.fee)) - low))) : null, from === s.sendFrom ? h('p', { className: 'small' }, 'You send from here now, so invoices use this fee.') : null,
+          r.how === 'centre' && !r.checked ? h('p', { className: 'warn' }, dest.city + ' isn’t on GIG’s list for the door.' + (towns.length ? ' In ' + dest.state + ' the list has ' + towns.join(', ') + '.' : '') + ' Ask them before you promise it.') : null,
+          r.how ? h('div', { className: 'acts' }, btn('Copy for the buyer', () => copy(text))) : null);
+      })));
+    };
+    const st = h('select', { id: 'd-state', onchange: () => { dest.state = st.value; show(); } }, h('option', { value: '' }, 'Choose'), C.STATES.map(x => h('option', { selected: dest.state === x }, x))), ct = h('input', { id: 'd-city', value: dest.city, oninput: () => { dest.city = ct.value.trim(); show(); } });
+    $('#view-delivery').replaceChildren(h('h2', {}, 'What delivery costs'), h('div', { className: 'grid narrow' }, field('State', st), field('City or town', ct)), out,
+      h('p', { className: 'small' }, 'For one pair. The fees come from ', h('a', { href: '#setup' }, 'Setup'), ', where you can change them. Pick Abuja or Ibadan under "You send from" to see that city’s list.')); show();
+  },
+};
+
+/* ---------- start ---------- */
+route();
+(() => {
+  downloads = self.orderStore.downloads; db = self.orderStore.db;
+  let timer = setTimeout(() => notice("Your orders can't be reached yet. Check your connection. This page keeps trying."), 10000);
+  const settled = () => { if (haveOrders && haveSettings) { clearTimeout(timer); if (!canSave) { canSave = true; $('#add').disabled = false; } } };
+  const lost = e => { clearTimeout(timer); console.error(e); notice('The connection to your orders was lost. Open the page again.'); };
+  db.doc('settings/main').onSnapshot(s => { if (s.metadata.fromCache && !s.exists) return; if (s.metadata.hasPendingWrites) return; raw = s.exists ? JSON.parse(JSON.stringify(s.data())) : {}; const firstTime = !haveSettings; haveSettings = true; settled(); render(); if (location.hash === '#setup' && (firstTime || !$('#view-setup').contains(document.activeElement))) renderSetup(); const at = location.hash.slice(1); if (tools[at] && (firstTime || !$('#view-' + at).contains(document.activeElement))) tools[at](); }, lost);
+  db.collection('orders').limit(1000).onSnapshot(s => { if (s.metadata.fromCache && s.empty) return; const pend = s.metadata.hasPendingWrites; if (!pend) { const old = new Map(orders.map(o => [o.id, o])); orders = s.docs.map(d => { const v = JSON.parse(JSON.stringify(d.data())), o = old.get(d.id) || {}; for (const k in o) if (!(k in v)) delete o[k]; return Object.assign(o, v, { id: d.id }); }); } haveOrders = true; if (!s.metadata.fromCache) settled(); render(); }, lost);
+})();
+setInterval(() => { if (haveOrders && !document.hidden) renderList(); }, 60000);
+}
