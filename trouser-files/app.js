@@ -83,7 +83,7 @@ function renderList() {
   const show = [['all', 'All'], ['todo', 'To do']].concat(C.ALL.filter(s => count(s.k)).map(s => [s.k, s.name]));
   if (!show.some(s => s[0] === filter)) filter = 'all';
   st.replaceChildren(...show.map(([k, n]) => btn([n + ' ', h('span', { className: 'n' }, count(k))].map(x => x), () => { filter = k; renderList(); }, '', { 'aria-pressed': String(filter === k) })));
-  const inq = live().filter(o => ['waitlist', 'sized'].includes(o.stage)), col = {}, siz = {};
+  const inq = live().filter(o => ['waitlist', 'sizing', 'sized'].includes(o.stage)), col = {}, siz = {};
   inq.forEach(o => { (o.items || []).forEach(i => col[i.colour] = (col[i.colour] || 0) + i.qty); const z = C.sizing(o, S().chart); if (z && z.size) siz[z.size] = (siz[z.size] || 0) + 1; });
   const tally = (m, by) => Object.entries(m).sort(by).map(([k, n]) => k + ' × ' + n).join(', ');
   const to = {}; inq.forEach(o => { if (o.state) to[o.state] = (to[o.state] || 0) + 1; });
@@ -104,7 +104,7 @@ function practice() {
   const old = orders.find(o => o.practice); if (old) { orders = orders.filter(o => o !== old); write('orders/' + old.id, 'delete'); }
   go('o-' + create({ practice: true, handle: 'practice.buyer', history: [{ at: now(), text: 'Practice order started. Every detail is made up.' }] }));
 }
-const SAMPLE = 'Name: Tobi Sample\nColour: Black, Cream\nFit (relaxed or closer): relaxed\nUsual size: 34\nWaist: 17.5\nHip: 21.5\nThigh: 13.75\nInside leg: 31\nState: Lagos\nCity: Yaba';
+const SAMPLE = { colour: '1 and 5', size: "L, 36, 5'10", body: "Height: 5'10\nString waist: 36.5\nString hips: 41\nUsual size: 34", place: 'Name: Tobi Sample\nPhone: 0800 000 0000\nState: Lagos\nCity: Yaba\nAddress and a landmark: 1 Sample Street, near the market' };
 
 /* ---------- messages ---------- */
 async function copy(text, ok) { try { await navigator.clipboard.writeText(text); toast(ok || 'Copied'); return true; } catch { toast('Copying was blocked. Press and hold the text instead.'); return false; } }
@@ -131,22 +131,37 @@ const field = (label, el) => h('label', {}, label, el);
 
 $('#add').addEventListener('click', () => {
   const ta = h('textarea', { id: 'addtext', rows: 7, placeholder: '@first.buyer\n@second.buyer' });
-  ask('Add buyers', [h('p', {}, 'Paste TikTok names, one per line. Or paste the whole reply a buyer sent with their size.'), ta], btn('Add', () => {
+  ask('Add buyers', [h('p', {}, 'Paste TikTok names, one per line. You can also paste a reply that has their name in it.'), ta], btn('Add', () => {
     const text = ta.value.trim(); if (!text) return;
-    const r = C.readMessage(text, S().colours);
-    if (r.found >= 2 || (r.data.name && r.found)) {
-      const d = r.data, ph = C.phoneIntl(d.phone), hit = live().find(o => (d.handle && o.handle && o.handle.toLowerCase() === d.handle.toLowerCase()) || (ph && C.phoneIntl(o.phone) === ph));
-      const id = hit ? hit.id : create({}); applyMessage(id, r); closeDlg(); toast(hit ? 'Added to ' + C.label(hit) : 'Added'); go('o-' + id); return;
+    const m = C.readMessage(text, S().colours).data, ph = C.phoneIntl(m.phone);
+    if (m.name || m.handle || ph) {
+      const hit = live().find(o => !['done', 'closed'].includes(o.stage) && ((m.handle && o.handle && o.handle.toLowerCase() === m.handle.toLowerCase()) || (ph && C.phoneIntl(o.phone) === ph)));
+      const id = hit ? hit.id : create(Object.assign({}, m.handle && { handle: m.handle })); takeReply(id, text); closeDlg(); toast(hit ? 'Added to ' + C.label(hit) : 'Added'); go('o-' + id); return;
     }
     const names = C.readHandles(text), fresh = names.filter(n => !orders.some(o => (o.handle || '').toLowerCase() === n.toLowerCase()));
     if (!names.length) { toast("I couldn't find a TikTok name in that. Put one on each line."); return; }
     fresh.forEach(n => create({ handle: n })); closeDlg(); render(); toast(fresh.length + ' added' + (names.length > fresh.length ? ', ' + (names.length - fresh.length) + ' already there' : ''));
   }, 'main'));
 });
-function applyMessage(id, r) {
-  const o = get(id), d = Object.assign({}, r.data); if (d.consent) d.consentAt = now(); if (d.phone && !C.phoneIntl(d.phone)) delete d.phone;
-  const next = merge(o, d), move = o.stage === 'waitlist' && C.isSized(next); if (move) d.stage = 'sized';
-  fieldSig = ''; save(id, d, r.found + ' of 4 measurements read from the message' + (move ? '. Size is in' : ''));
+// Reads what the buyer sent, keeps their words, moves them to the next step, and makes the invoice when nothing is missing.
+function takeReply(id, text) {
+  const o = get(id), s = SF(o), r = C.readReply(text, o, s); if (!r.got.length) return null;
+  const d = r.data; if (d.consent) d.consentAt = now(); if (d.phone && !o.phone) d.consentAt = d.consentAt || now();
+  d.replies = (o.replies || []).concat({ at: now(), step: r.step, text: text.trim().slice(0, 1500) }).slice(-20);
+  const next = merge(o, d), stage = C.stageFor(next); if (stage !== o.stage) { d.stage = stage; if (o.sent && o.sent.askagain) d.sent = { askagain: null }; }
+  fieldSig = ''; save(id, d, 'Read from their reply: ' + r.got.join(', '));
+  const made = r.step === 'place' && autoInvoice(id);
+  return { got: r.got, made };
+}
+// Nothing left to ask, the size checks out, and it's clear how the pair gets there.
+function autoInvoice(id) {
+  const o = get(id), s = SF(o), r = C.route(o, s), sent = o.sent || {};
+  if (o.stage !== 'sized' || !s.selling || !(sent.place || sent.open) || C.invoiceNeeds(o, s).length || C.measureProblems(o, s.chart).length || !r || !r.how || !r.checked) return false;
+  makeInvoice(o); return true;
+}
+function makeInvoice(o) {
+  const s = SF(o), n = C.nextInvoiceNo(orders, S()), no = o.practice ? 'PRACTICE-1' : C.invoiceCode(n, s); if (!o.practice) saveSettings({ lastInvoice: n });
+  fieldSig = ''; save(o.id, { stage: 'unpaid', released: null, inv: C.makeInvoice(o, s, no, now()), payments: [], sent: { invoice: null, remind: null } }, 'Invoice ' + no + ' made');
 }
 function payDialog(o) {
   const due = o.inv.total - C.paidTotal(o), first = C.paidTotal(o) ? due : o.inv.dueNow;
@@ -176,13 +191,22 @@ function removeDialog(o) {
     btn('Delete for good', () => { closeDlg(); orders = orders.filter(x => x !== o); write('orders/' + o.id, 'delete'); go('orders'); toast('Deleted'); }, 'main'), !o.practice && btn('Copy the message', () => copy(m)));
 }
 function release(o) { save(o.id, { stage: 'sized', inv: null, released: o.inv.no, sent: { invoice: null, remind: null, release: null } }, 'Pre-order cancelled. Invoice ' + o.inv.no + ' is no longer valid'); }
-async function invoicePdf(o) {
-  try {
-    for (const f of ['fonts.js', 'jspdf.umd.min.js', 'invoice.js'].map(x => '/trouser-files/' + x)) if (!document.querySelector(`script[src="${f}"]`)) await new Promise((ok, no) => { const s = h('script', { src: f, onload: ok, onerror: () => { s.remove(); no(new Error(f)); } }); document.body.append(s); });
-    const blob = window.drawInvoice(o, SF(o)).output('blob');
-    await downloads.save({ filename: docWord(o) + ' ' + o.inv.no + '.pdf', data: blob }); toast('Saved. Attach it in the chat.');
-  } catch (e) { console.error(e); if (e && e.code === 'declined') return; toast("The PDF didn't save. Screenshot the invoice instead."); }
+const pdfName = (o, what) => (what === 'tailor' ? 'Size sheet' : docWord(o)) + ' ' + o.inv.no + '.pdf';
+async function makePdf(o, what) {
+  for (const f of ['fonts.js', 'jspdf.umd.min.js', 'invoice.js'].map(x => '/trouser-files/' + x)) if (!document.querySelector(`script[src="${f}"]`)) await new Promise((ok, no) => { const s = h('script', { src: f, onload: ok, onerror: () => { s.remove(); no(new Error(f)); } }); document.body.append(s); });
+  return (what === 'tailor' ? window.drawTailor : window.drawInvoice)(o, SF(o)).output('blob');
 }
+async function savePdf(o, what) {
+  try { await downloads.save({ filename: pdfName(o, what), data: await makePdf(o, what) }); toast('Saved. Attach it in the chat.'); }
+  catch (e) { console.error(e); if (e && e.code === 'declined') return; toast("The PDF didn't save. Try again."); }
+}
+// Phones, and some computers, can hand the PDF straight to WhatsApp.
+const canShare = (() => { try { return !!navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.pdf', { type: 'application/pdf' })] }); } catch { return false; } })();
+async function sharePdf(o, what) {
+  try { const f = new File([await makePdf(o, what)], pdfName(o, what), { type: 'application/pdf' }); await navigator.share({ files: [f] }); }
+  catch (e) { if (e && e.name === 'AbortError') return; console.error(e); toast("Sharing didn't work here. Save the PDF instead."); }
+}
+const pdfButtons = (o, what) => h('div', { className: 'acts' }, canShare && btn(what === 'tailor' ? 'Share the sheet' : 'Share the PDF', () => sharePdf(o, what)), btn(what === 'tailor' ? 'Save the sheet as PDF' : 'Save as PDF', () => savePdf(o, what)));
 
 /* ---------- one order ---------- */
 const stateSelect = (o, id, onchange) => h('select', { id, onchange }, h('option', { value: '' }, 'Choose'), C.STATES.map(x => h('option', { value: x, selected: o.state === x }, x)));
@@ -205,10 +229,10 @@ function invoiceCard(o) {
   const v = o.inv, paid = C.paidTotal(o), left = Math.max(0, v.total - paid), dl = (a, b, c) => [h('dt', { className: c || '' }, a), h('dd', { className: c || '' }, b)];
   return h('div', {}, h('div', { className: 'inv' }, h('header', {}, h('span', { className: 'num' }, SF(o).brand), h('span', {}, docWord(o) + ' ' + v.no)),
     h('div', { className: 'in' }, h('b', {}, v.name), h('br'), C.longDay(v.at) + (left ? ', pay by ' + C.day(v.payBy) : ''),
-      h('dl', {}, v.items.map(i => dl(i.qty + ' × ' + i.colour + ' trousers', C.money(v.price * i.qty))), dl(h('span', {}, 'Delivery: ' + v.zone, v.how ? h('small', { style: 'display:block' }, v.how) : null), v.fee ? C.money(v.fee) : 'Free'), dl('Total', C.money(v.total), 'tot'),
+      h('dl', {}, v.items.map(i => dl(i.qty + ' × ' + i.colour + ' ' + C.productName(v.product), C.money(v.price * i.qty))), dl(h('span', {}, 'Delivery: ' + v.zone, v.how ? h('small', { style: 'display:block' }, v.how) : null), v.fee ? C.money(v.fee) : 'Free'), dl('Total', C.money(v.total), 'tot'),
         paid ? [dl('Paid', C.money(paid)), left ? dl('Left to pay', C.money(left)) : null] : v.balance ? [dl('Pay now', C.money(v.dueNow)), dl('Before delivery', C.money(v.balance))] : null),
       left && v.account.number ? h('div', {}, h('div', { className: 'acct' }, v.account.number), v.account.bank + (v.account.name ? ', ' + v.account.name : '')) : null, left && v.payLink ? h('div', { style: 'overflow-wrap:anywhere' }, 'Pay here: ' + v.payLink) : null)),
-    h('div', { className: 'acts' }, downloads ? btn('Save as PDF', () => invoicePdf(o)) : h('p', { className: 'small' }, 'Screenshot this to send it as a picture.')));
+    pdfButtons(o, 'invoice'));
 }
 function renderNext(o) {
   const s = SF(o), box = [], acts = [], t = C.todo(o, s), sent = o.sent || {}, z = C.sizing(o, s.chart), A = (n, f, c, m) => acts.push(btn(n, f, c, m));
@@ -217,21 +241,31 @@ function renderNext(o) {
   if (o.lateMsg && ['paid', 'making'].includes(o.stage)) { M('late'); box.push(h('div', { className: 'acts' }, btn('They know about the new date', () => save(o.id, { lateMsg: false })))); }
   switch (o.stage) {
     case 'waitlist': {
-      if (C.isSized(o)) { A('Mark the size as in', to('sized', 'Size is in'), 'main'); break; }
-      if (sent.ask && C.hoursSince(sent.ask) > 48) M('askagain'); else M('ask', !!sent.ask);
-      const ta = h('textarea', { id: 'paste', rows: 5, value: pasteText[o.id] || '', placeholder: 'Paste the message here', oninput: () => { pasteText[o.id] = ta.value; } });
-      box.push(h('div', { style: 'margin-top:18px' }, h('label', {}, "When the size message comes back, paste it here", ta), h('div', { className: 'acts' },
-        btn('Read the message', () => { const r = C.readMessage(ta.value, s.colours); if (!r.found && !Object.keys(r.data).length) { toast("I couldn't read any numbers. Type them in below."); return; } delete pasteText[o.id]; applyMessage(o.id, r); toast(r.found + ' of 4 measurements read'); }, sent.ask ? 'main' : ''),
-        o.practice && btn('Use a sample message', () => { ta.value = pasteText[o.id] = SAMPLE; }))));
-      if (o.handle) M('comment', true); break;
+      if (C.stageFor(o) !== o.stage) { A('Move on', to(C.stageFor(o), 'Moved on to the ' + C.stepOf(o)), 'main'); break; }
+      const asked = sent.colour || sent.ask;
+      if (asked && C.hoursSince(asked) > 48 && !sent.askagain) M('askagain'); else M('colour', !!asked);
+      box.push(replyBox(o)); if (o.handle) M('comment', true); break;
+    }
+    case 'sizing': {
+      if (C.stageFor(o) !== o.stage) { A('Move on', to(C.stageFor(o), 'Moved on to the ' + C.stepOf(o)), 'main'); break; }
+      const by = C.sizeBy(o), custom = o.custom || by === 'body', bad = C.measureProblems(o, s.chart), last = Math.max(...['size', 'shots', 'pair', 'waistask'].map(k => +new Date(sent[k] || 0)));
+      if (by && by !== 'pair') box.push(h('p', { className: 'warn' }, 'Still needed: ' + C.missingSize(o).join(', ') + '.'));
+      if (last && C.hoursSince(last) > 48 && !sent.askagain) M('askagain');
+      if (custom) { M('shots', !!sent.shots); M('pair', true); } else M('size', !!sent.size);
+      box.push(replyBox(o)); if (!custom) { M('shots', true); M('pair', true); }
+      box.push(photoBox(o)); break;
     }
     case 'sized': {
-      if (!s.selling) { M('onlist', !!sent.onlist); break; }
-      if (o.released) M('release', !!sent.release); else M('open', !!sent.open);
+      if (C.stageFor(o) !== o.stage) { box.push(h('p', { className: 'warn' }, 'Still missing: ' + C.missingSize(o).join(', ') + '.')); A('Go back a step', to(C.stageFor(o), 'Back to the ' + C.stepOf(o)), 'main'); break; }
+      const bad = C.measureProblems(o, s.chart); if (bad.length) { box.push(h('p', { className: 'warn' }, 'Before you cut anything: ' + bad.join(' '))); if (C.sizeBy(o) === 'chart' && !o.usual) M('waistask', !!sent.waistask); }
+      if (!bad.length) box.push(photosLeft(o)); if (C.sizeBy(o) === 'body' && !o.photoWaist) box.push(photoBox(o));
+      if (!s.selling) { M('onlist', !!sent.onlist); if (bad.length) box.push(replyBox(o)); break; }
+      const offered = sent.place || sent.open;
+      if (o.released) M('release', !!sent.release); else M('place', !!offered);
       const st = stateSelect(o, 'nstate', () => { fieldSig = ''; save(o.id, { state: st.value, door: '', centre: '' }); }), ct = h('input', { id: 'ncity', value: o.city || '', onchange: () => { fieldSig = ''; save(o.id, { city: ct.value.trim(), door: '', centre: '' }); } });
       const need = C.invoiceNeeds(o, s);
-      box.push(h('div', { style: 'margin-top:18px' }, h('p', { style: 'font-weight:600;margin-bottom:8px' }, 'When they say yes, where is it going?'), sent.open ? null : h('p', { className: 'small' }, 'Send the pre-order message above first. It tells them the pictures are AI, when the pair is ready, and that they get their money back if you miss that date.'), h('div', { className: 'grid' }, field('State', st), field('City or town', ct)), doorBox(o, s), need.length ? h('p', { className: 'warn' }, 'Before you can make the invoice, add ' + need.join('; ') + '.') : null, C.measureProblems(o).length ? h('p', { className: 'warn' }, C.measureProblems(o).join(' ') + ' Ask before you make the invoice.') : null));
-      A('Make the invoice', () => { if (C.invoiceNeeds(o, s).length) { render({ all: true }); return; } const n = C.nextInvoiceNo(orders, S()), no = o.practice ? 'PRACTICE-1' : C.invoiceCode(n, s); if (!o.practice) saveSettings({ lastInvoice: n }); fieldSig = ''; save(o.id, { stage: 'unpaid', released: null, inv: C.makeInvoice(o, s, no, now()), payments: [], sent: { invoice: null, remind: null } }, 'Invoice ' + no + ' made'); }, sent.open ? 'main' : '', { disabled: need.length > 0 });
+      box.push(replyBox(o), h('div', { style: 'margin-top:18px' }, h('p', { style: 'font-weight:600;margin-bottom:8px' }, 'Where is it going?'), offered ? null : h('p', { className: 'small' }, 'Send the message above first. It gives the price, says the pictures are AI, says when the pair is ready, and promises their money back if you miss that date.'), h('div', { className: 'grid' }, field('State', st), field('City or town', ct)), doorBox(o, s), need.length ? h('p', { className: 'warn' }, 'Before you can make the invoice, add ' + need.join('; ') + '.') : null));
+      A('Make the invoice', () => { if (C.invoiceNeeds(o, s).length) { render({ all: true }); return; } makeInvoice(o); }, offered && !need.length ? 'main' : '', { disabled: need.length > 0 });
       break;
     }
     case 'unpaid': {
@@ -240,9 +274,10 @@ function renderNext(o) {
       M('invoice', !!sent.invoice); if (sent.invoice && !over) M('remind', !(C.hoursSince(sent.invoice) > 24) || !!sent.remind); if (over) box.push(h('p', {}, 'The time on this invoice has run out. Check your bank app one last time, then cancel the pre-order.')); 
       A('Record the payment', () => payDialog(o), sent.invoice && !over ? 'main' : ''); A('Cancel the pre-order', () => { if (C.paidTotal(o)) { toast('They have paid part of it. Use Refund below.'); return; } release(o); }, over ? 'main' : ''); break;
     }
-    case 'paid': M('paid', !!sent.paid); M('tailor', !sent.paid); A('The tailor has it', to('making', 'Given to the tailor'), sent.paid && sent.tailor ? 'main' : ''); break;
-    case 'making': box.push(h('p', {}, 'When you collect it, lay the pair flat and measure it. All the way round, it should be:'), h('p', {}, h('b', {}, 'Waist ' + C.inch(o.waist * 2) + ', hip ' + C.inch(o.hip * 2) + ', thigh ' + C.inch(C.cutThigh(o, s.chart)) + ', inside leg ' + C.inch(o.length))));
-      M('tailor', true); A('Checked and ready', to('checked', 'Checked against the measurements'), 'main'); break;
+    case 'paid': M('paid', !!sent.paid); M('tailor', !sent.paid); box.push(tailorBox(o)); M('status', true); A('The tailor has it', to('making', 'Given to the tailor'), sent.paid && sent.tailor ? 'main' : ''); break;
+    case 'making': M('making', !!sent.making); box.push(h('p', { style: 'margin-top:14px' }, 'When you collect it, lay the pair flat and measure it. All the way round, it should be:'), h('p', {}, h('b', {}, z ? 'Waist ' + C.inch(z.waist) + ', hip ' + C.inch(z.hip) + ', thigh ' + C.inch(z.thigh) + ', inside leg ' + C.inch(z.length) : '')));
+      box.push(tailorBox(o));
+      M('tailor', true); A('Checked and ready', to('checked', 'Checked against the measurements'), 'main'); M('status', true); break;
     case 'checked': {
       const left = o.inv.total - C.paidTotal(o);
       if (left > 0) { M('balance'); A('Record the balance', () => payDialog(o), 'main'); break; }
@@ -251,14 +286,42 @@ function renderNext(o) {
       box.push(h('div', { className: 'grid', style: 'margin-top:16px' }, field('Courier', c), field('Waybill number or order ID', tr), C.route(o, s).how === 'centre' ? h('div', { className: 'full' }, field('Which ' + C.GIG + ' centre', cen)) : null));
       A('It has gone out', () => { if (!c.value.trim()) { toast('Add the courier first.'); c.focus(); return; } if (/gig|fez/i.test(c.value) && !tr.value.trim()) { toast('Add the waybill number, so you and the buyer can track it.'); tr.focus(); return; } to('sent', 'Sent with ' + c.value.trim() + (tr.value.trim() ? ', ' + tr.value.trim() : ''), { courier: c.value.trim(), tracking: tr.value.trim() })(); }, 'main'); break;
     }
-    case 'sent': M('sent', !!sent.sent); A('It arrived', to('done', 'Delivered'), sent.sent ? 'main' : ''); break;
-    case 'done': M('fitcheck', !!sent.fitcheck); M('photo', !sent.fitcheck || !!sent.photo); break;
+    case 'sent': M('sent', !!sent.sent); A('It arrived', to('done', 'Delivered'), sent.sent ? 'main' : ''); M('status', true); break;
+    case 'done': M('fitcheck', !!sent.fitcheck); M('photo', !sent.fitcheck || !!sent.photo); A('Start another order for them', () => again(o)); break;
     case 'fixing': M(o.fault === 'ours' ? 'fixours' : 'fixbuyer', !!sent[o.fault === 'ours' ? 'fixours' : 'fixbuyer']); A('Fixed and ready', to('checked', 'Fixed and checked again', { courier: '', tracking: '', sent: { ready: null, sent: null, fitcheck: null, photo: null } }), 'main'); break;
     case 'refund': M('refund', !!sent.refund); M('refunded', !sent.refund); A('The refund is sent', to('closed', 'Refund of ' + C.money(o.refund) + ' sent', { closedWhy: 'Refunded ' + C.money(o.refund) }), sent.refund ? 'main' : ''); break;
-    default: box.push(h('p', {}, o.closedWhy || 'This order is closed.'), msgBlockIf(o, 'refunded')); A('Open it again as a new order', () => { fieldSig = ''; save(o.id, { stage: C.isSized(o) ? 'sized' : 'waitlist', inv: null, payments: [], refund: null, readyBy: null, courier: '', tracking: '', sent: Object.fromEntries(Object.keys(sent).map(k => [k, null])) }, 'Opened again'); });
+    default: box.push(h('p', {}, o.closedWhy || 'This order is closed.'), msgBlockIf(o, 'refunded')); A('Start another order for them', () => again(o));
   }
   return h('section', { className: 'next' }, h('h3', {}, t[1]), box, acts.length ? h('div', { className: 'acts' }, acts) : null);
 }
+// Where their answer goes in. The page works out which step it belongs to.
+function replyBox(o) {
+  const step = C.stepOf(o), what = { colour: 'colour', size: 'size', place: 'location' }[step];
+  const ta = h('textarea', { id: 'paste', rows: step === 'place' ? 6 : 3, value: pasteText[o.id] || '', placeholder: 'Paste their message here', oninput: () => { pasteText[o.id] = ta.value; } });
+  return h('div', { style: 'margin-top:18px' }, h('label', {}, 'When they reply with their ' + what + ', paste it here', ta), h('div', { className: 'acts' },
+    btn('Read the reply', () => {
+      const r = takeReply(o.id, ta.value); if (!r) { toast("I couldn't find a " + what + ' in that. Fill it in below.'); return; }
+      delete pasteText[o.id]; toast(r.made ? 'Invoice made. Send it next.' : 'Read: ' + r.got.join(', ')); if (innerWidth < 900) scrollTo(0, 0);
+    }, ((o.sent || {})[step] || (o.sent || {}).ask) ? 'main' : ''),
+    o.practice && btn('Use a sample reply', () => { ta.value = pasteText[o.id] = SAMPLE[step === 'size' && (o.sent || {}).shots ? 'body' : step]; })));
+}
+// Opens the photo tool in the dialog. With an order it keeps the numbers; without one it only shows them.
+function openPhotos(o) {
+  const d = $('#dlg'); let box;
+  const shut = () => { box.drop(); closeDlg(); };
+  box = window.photoSizer({ h, btn, height: o && o.height, done: o && (r => { fieldSig = ''; const p = Object.assign({ sizeBy: 'body', custom: true, photosGone: null }, r), stage = C.stageFor(merge(get(o.id), p)); if (stage !== o.stage) p.stage = stage; shut(); save(o.id, p, 'Size worked out from photos: waist ' + C.inch(r.photoWaist) + ', hips ' + C.inch(r.photoHip)); toast('Numbers kept. The photos were not.'); }), close: shut });
+  d.replaceChildren(box); d.classList.add('wide'); d.addEventListener('close', () => { box.drop(); d.classList.remove('wide'); d.replaceChildren(); }, { once: true }); d.showModal();
+}
+const photoBox = o => h('div', { style: 'margin-top:18px' }, h('p', { style: 'font-weight:600;margin-bottom:4px' }, 'Did they send photos?'), h('p', { className: 'small' }, 'Save both to this device, then mark a few points on them.'), h('div', { className: 'acts' }, btn('Size from photos', () => openPhotos(o))));
+function tailorBox(o) {
+  const s = SF(o); return h('div', { style: 'margin-top:10px' }, pdfButtons(o, 'tailor'), !C.phoneIntl(s.tailorPhone) ? h('p', { className: 'small', style: 'margin-top:8px' }, 'Add your tailor\u2019s WhatsApp number in ', h('a', { href: '#setup' }, 'Setup'), ' and the message above opens in their chat, already filled in.') : null);
+}
+// A new order for someone who has ordered before keeps their details and size, and starts at the colour.
+function again(o) {
+  const keep = {}; ['practice', 'name', 'handle', 'phone', 'state', 'city', 'address', 'door', 'centre', 'consent', 'consentAt', 'sizeBy', 'letter', 'usual', 'height', 'waist', 'hip', 'thigh', 'length', 'fit', 'stringWaist', 'stringHip', 'photoWaist', 'photoHip', 'photoLeg'].forEach(k => { if (o[k] != null && o[k] !== '') keep[k] = o[k]; });
+  go('o-' + create(Object.assign(keep, { history: [{ at: now(), text: 'Ordering again. Details and size copied from ' + (o.inv ? o.inv.no : 'their last order') }] })));
+}
+const photosLeft = o => o.photoWaist && !o.photosGone ? h('div', { className: 'warn' }, h('p', { style: 'margin:0 0 8px' }, 'You have their size now. You promised to delete their photos, so remove them from the chat and from your phone or computer. This page never kept them.'), btn('I deleted the photos', () => save(o.id, { photosGone: now() }, 'Photos deleted from the chat and the device'))) : null;
 const msgBlockIf = (o, k) => o.refund ? msgBlock(o, k, true) : null;
 function renderTrouble(o) {
   const b = [], paid = C.paidTotal(o) > 0;
@@ -266,15 +329,19 @@ function renderTrouble(o) {
   if (['sent', 'done'].includes(o.stage)) b.push(btn("Doesn't fit: our mistake", () => save(o.id, { stage: 'fixing', fault: 'ours', sent: { fixours: null } }, "Doesn't match the invoice. Our mistake")), btn("Doesn't fit: their number was off", () => save(o.id, { stage: 'fixing', fault: 'buyer', sent: { fixbuyer: null } }, 'A measurement was off. One free adjustment')));
   if (paid && !['refund', 'closed'].includes(o.stage)) b.push(btn('They want a refund', () => refundDialog(o)));
   if (!paid || o.practice || o.stage === 'closed') b.push(btn('Delete this buyer', () => removeDialog(o)));
-  const ok = C.ALL.filter(s => o.inv || ['waitlist', 'sized', 'closed'].includes(s.k)), sel = h('select', { id: 'fixstage', onchange: () => { fieldSig = ''; save(o.id, { stage: sel.value }, 'Stage changed by hand to ' + C.stageName(sel.value)); } }, ok.map(s => h('option', { value: s.k, selected: s.k === o.stage }, s.name)));
+  const ok = C.ALL.filter(s => o.inv || ['waitlist', 'sizing', 'sized', 'closed'].includes(s.k)), sel = h('select', { id: 'fixstage', onchange: () => { fieldSig = ''; save(o.id, { stage: sel.value }, 'Stage changed by hand to ' + C.stageName(sel.value)); } }, ok.map(s => h('option', { value: s.k, selected: s.k === o.stage }, s.name)));
   return h('section', {}, h('details', {}, h('summary', {}, 'Something went wrong'), h('div', { className: 'acts', style: 'margin:4px 0 14px' }, b), field('Pressed the wrong button? Set the stage by hand', sel)),
+    (o.replies || []).length ? h('details', {}, h('summary', {}, 'What they sent'), h('ul', { className: 'hist' }, o.replies.slice().reverse().map(x => h('li', { style: 'white-space:pre-wrap' }, h('time', {}, C.day(x.at)), '\n' + x.text)))) : null,
     h('details', {}, h('summary', {}, 'History'), h('ul', { className: 'hist' }, (o.history || []).slice().reverse().map(x => h('li', {}, h('time', {}, new Date(x.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })), ' ', x.text)))));
 }
-const FIELDS = ['name', 'handle', 'phone', 'state', 'city', 'address', 'usual', 'waist', 'hip', 'thigh', 'length', 'fit', 'height', 'fee', 'price', 'notes', 'consent', 'items'];
+const FIELDS = ['name', 'handle', 'phone', 'state', 'city', 'address', 'usual', 'waist', 'hip', 'thigh', 'length', 'fit', 'height', 'fee', 'price', 'notes', 'consent', 'items', 'sizeBy', 'letter', 'stringWaist', 'stringHip', 'photoWaist', 'photoHip', 'photoLeg'];
 const sig = o => o.id + JSON.stringify(FIELDS.map(k => o[k] == null ? '' : o[k]));
 function renderFields(o) {
   const s = SF(o);
-  const put = (k, v) => { save(o.id, { [k]: v }, null, { keepFields: true }); fieldSig = sig(get(o.id)); };
+  const put = (k, v) => {
+    const was = get(o.id), stage = C.stageFor(merge(was, { [k]: v })), p = { [k]: v }; if (stage !== was.stage) p.stage = stage;
+    save(o.id, p, null, { keepFields: k !== 'sizeBy' }); fieldSig = k === 'sizeBy' ? '' : sig(get(o.id));
+  };
   const inp = (label, k, opt = {}) => { const e = h(opt.area ? 'textarea' : 'input', Object.assign({ id: 'f-' + k, value: o[k] == null ? '' : o[k], rows: opt.area, onchange: () => put(k, opt.num ? C.num(e.value) : k === 'handle' ? C.cleanHandle(e.value) : e.value.trim()) }, opt.p)); return h('div', { className: opt.full ? 'full' : '' }, field(label, e)); };
   const dec = { inputMode: 'decimal' }, cols = [...new Set(s.colours.concat((o.items || []).map(i => i.colour)))];
   const qty = cols.map(c => { const n = () => ((get(o.id).items || []).find(i => i.colour === c) || { qty: 0 }).qty, out = h('output', {}, n());
@@ -282,16 +349,29 @@ function renderFields(o) {
     return h('div', {}, c, h('span', {}, btn('−', () => set(-1), '', { 'aria-label': 'One less ' + c }), out, btn('+', () => set(1), '', { 'aria-label': 'One more ' + c }))); });
   const fit = h('select', { id: 'f-fit', onchange: () => put('fit', fit.value) }, ['Relaxed', 'Closer'].map(f => h('option', { selected: (o.fit || 'Relaxed') === f }, f)));
   const state = stateSelect(o, 'f-state', () => put('state', state.value));
+  const by = h('select', { id: 'f-by', onchange: () => put('sizeBy', by.value) }, Object.keys(C.BY).map(k => h('option', { value: k, selected: (C.sizeBy(o) || (o.custom ? 'body' : 'chart')) === k }, C.BY[k])));
+  const letter = h('select', { id: 'f-letter', onchange: () => { if (!C.sizeBy(get(o.id))) save(o.id, { sizeBy: 'chart' }, null, { keepFields: true }); put('letter', letter.value); } }, h('option', { value: '' }, 'Choose'), C.LETTERS.filter(l => s.chart.some(r => r.letter === l)).map(l => h('option', { selected: o.letter === l }, l)));
   const con = h('input', { type: 'checkbox', id: 'f-consent', checked: !!o.consent, onchange: () => put('consent', con.checked) });
   return [h('h3', {}, 'Trousers'), h('div', { className: 'qty' }, qty),
-    h('div', { className: 'grid', style: 'margin-top:14px' }, inp('Waist, flat', 'waist', { num: 1, p: dec }), inp('Hip, flat', 'hip', { num: 1, p: dec }), inp('Thigh, flat', 'thigh', { num: 1, p: dec }), inp('Inside leg', 'length', { num: 1, p: dec }), inp('Usual size', 'usual', { num: 1, p: dec }), h('div', {}, field('Fit', fit))),
+    h('div', { className: 'grid', style: 'margin-top:14px' }, h('div', { className: 'full' }, field('How you know their size', by)), ...({
+      chart: [h('div', {}, field('Letter', letter)), inp('Waist number', 'usual', { num: 1, p: dec }), inp('Height', 'height', { p: { placeholder: "5'10 or 178 cm" } }), inp('Inside leg, if you know it', 'length', { num: 1, p: dec })],
+      body: [inp('String waist, inches', 'stringWaist', { num: 1, p: dec }), inp('String hips, inches', 'stringHip', { num: 1, p: dec }), inp('Photo waist', 'photoWaist', { num: 1, p: dec }), inp('Photo hips', 'photoHip', { num: 1, p: dec }), inp('Waist number they wear', 'usual', { num: 1, p: dec }), inp('Height', 'height', { p: { placeholder: "5'10 or 178 cm" } }), inp('Inside leg, if you know it', 'length', { num: 1, p: dec })],
+      pair: [inp('Waist, flat', 'waist', { num: 1, p: dec }), inp('Hip, flat', 'hip', { num: 1, p: dec }), inp('Thigh, flat', 'thigh', { num: 1, p: dec }), inp('Inside leg', 'length', { num: 1, p: dec }), inp('Usual size', 'usual', { num: 1, p: dec }), h('div', {}, field('Fit', fit))],
+    }[C.sizeBy(o) || (o.custom ? 'body' : 'chart')])),
     h('div', { id: 'sizebox' }),
     h('h3', { style: 'margin-top:20px' }, 'Buyer'), h('div', { className: 'grid' }, inp('Name', 'name'), inp('TikTok name', 'handle'), inp('WhatsApp number', 'phone', { p: { type: 'tel' } }), h('div', {}, field('State', state)), inp('City or town', 'city'), inp('Delivery fee, if different', 'fee', { num: 1, p: { inputMode: 'numeric', placeholder: '0 if they collect from you' } }), inp('Full address and a landmark', 'address', { area: 2, full: 1 }), inp('Notes', 'notes', { area: 2, full: 1 })),
     h('label', { className: 'check' }, con, 'They said yes to messages')];
 }
+// The size in words: the letter or number, the finished measurements, and anything to check first.
+function sizeCard(z, bad) {
+  const full = z && z.thigh && z.length;
+  return [z && h('div', { className: 'size' }, h('span', { className: 'num' }, z.by === 'chart' ? z.letter : z.size || '?'), h('div', {}, h('b', {}, z.by === 'chart' ? 'Waist size ' + z.size + ' on the chart' : z.size ? 'Nearest waist size on the chart' : 'Outside the chart'), z.notes.map(n => h('div', { className: 'small' }, n)))),
+    z && full ? h('p', { className: 'ok' }, 'Finished pair, all the way round: waist ' + C.inch(z.waist) + ', hip ' + C.inch(z.hip) + ', thigh ' + C.inch(z.thigh) + (z.hem ? ', hem ' + C.inch(z.hem) : '') + '. Inside leg ' + C.inch(z.length) + '. All in inches.') : null,
+    bad.length ? h('p', { className: 'warn' }, bad.join(' ')) : null].filter(Boolean);
+}
 function renderSize(o) {
-  const z = C.sizing(o, SF(o).chart), bad = C.measureProblems(o), box = $('#sizebox'); if (!box) return;
-  box.replaceChildren(...[z && h('div', { className: 'size' }, h('span', { className: 'num' }, z.size || '?'), h('div', {}, h('b', {}, z.size ? 'Base size from the chart' : 'Outside the chart'), z.notes.map(n => h('div', { className: 'small' }, n)))), bad.length ? h('p', { className: 'warn' }, bad.join(' ')) : null].filter(Boolean));
+  const s = SF(o), z = C.sizing(o, s.chart), bad = C.measureProblems(o, s.chart), box = $('#sizebox'); if (!box) return;
+  box.replaceChildren(...sizeCard(z, bad));
 }
 function renderDetail(opt = {}) {
   const box = $('#detail'), o = openId && get(openId); box.hidden = !openId; if (!openId) { box.replaceChildren(); return; }
@@ -316,8 +396,10 @@ $('#search').addEventListener('input', e => { query = e.target.value; renderList
 /* ---------- setup ---------- */
 function shopTexts(s) {
   return [
-    ['Greeting, sent by itself', `Hi, welcome to ${s.brand}. We make trousers cut to your own size. ${s.selling ? "Send me your size to pre-order, and I'll reply with the price and the ready date. There's nothing to pay before you've seen both." : "Pre-orders aren't open yet, but you can send me your size now. There's nothing to pay yet."}\n\n${C.howTo(s)}`],
-    ['/size', C.howTo(s)],
+    ['Greeting, sent by itself', `Hi, welcome to ${s.brand}. We make one trouser, the gurkha, in your size. Each pair is a pre-order.\n\n${s.selling ? "I'll send you the price and the ready date before you pay anything." : "Pre-orders aren't open yet, but I can take your colour and size now. There's nothing to pay."}\n\nStep 1 of 3. Which colour do you want?\n\n${C.colourList(s)}\n\nReply with the number.`],
+    ['/size', C.blank('size', s)],
+    ['/custom', C.blank('shots', s)],
+    ['/where', C.blank('place', s)],
     ['/price', s.price ? `Each pair is ${C.money(s.price)}, plus delivery. It's a pre-order, so your pair is made after you pay. I'll send an invoice with the full total before you pay anything.` : "I'll share the price and the ready date when pre-orders open. There's nothing to pay before then."],
     ['/wrong', "If the pair doesn't match your invoice, we fix it, remake it or refund you. If a number you sent was off, we adjust it once for free and you pay for delivery."],
   ];
@@ -333,11 +415,11 @@ function renderSetup() {
   const from = h('select', { id: 's-from', onchange: () => { put({ sendFrom: from.value }); renderSetup(); } }, Object.keys(C.ROUTES).map(x => h('option', { selected: x === s.sendFrom }, x)));
   const zones = C.ROUTES[s.sendFrom].map((z, i) => h('div', {}, inp(z.zone + ', ₦', ((s.fees[s.sendFrom] || {})[z.zone]) ?? z.fee, x => ({ fees: { [s.sendFrom]: { [z.zone]: x } } }), { id: 'z-f' + i, n: 1, inputMode: 'numeric' }), h('p', { className: 'small', style: 'margin:3px 0 0' }, z.courier)));
   const known = live().filter(o => o.state), lag = known.filter(o => o.state === 'Lagos').length;
-  const chart = h('div', { className: 'chart' }, h('table', {}, h('thead', {}, h('tr', {}, ['Size', 'Waist', 'Hip', 'Thigh', 'Hem'].map(x => h('th', {}, x)))), h('tbody', {}, s.chart.map((r, i) => h('tr', {}, ['size', 'waist', 'hip', 'thigh', 'hem'].map(k => h('td', {}, h('input', { id: 'c-' + k + i, value: r[k], inputMode: 'decimal', 'aria-label': k + ', size ' + r.size, onchange: e => { const x = C.num(e.target.value); if (x) put({ chart: S().chart.map((y, j) => j === i ? Object.assign({}, y, { [k]: x }) : y) }); } }))))))));
+  const chart = h('div', { className: 'chart' }, h('table', {}, h('thead', {}, h('tr', {}, ['Letter', 'Size', 'Waist', 'Hip', 'Thigh', 'Hem'].map(x => h('th', {}, x)))), h('tbody', {}, s.chart.map((r, i) => h('tr', {}, h('td', {}, h('select', { id: 'c-letter' + i, 'aria-label': 'letter, size ' + r.size, onchange: e => put({ chart: S().chart.map((y, j) => j === i ? Object.assign({}, y, { letter: e.target.value }) : y) }) }, C.LETTERS.map(l => h('option', { selected: r.letter === l }, l)))), ['size', 'waist', 'hip', 'thigh', 'hem'].map(k => h('td', {}, h('input', { id: 'c-' + k + i, value: r[k], inputMode: 'decimal', 'aria-label': k + ', size ' + r.size, onchange: e => { const x = C.num(e.target.value); if (x) put({ chart: S().chart.map((y, j) => j === i ? Object.assign({}, y, { [k]: x }) : y) }); } }))))))));
   const tpls = Object.keys(C.T).map(k => { const ta = h('textarea', { id: 't-' + k, rows: 6, value: s.tpl[k] || C.T[k].text, 'aria-label': C.T[k].name, onchange: () => put({ tpl: { [k]: ta.value.trim() === C.T[k].text ? '' : ta.value.trim() } }) }); return h('details', {}, h('summary', {}, C.T[k].name), ta, btn('Put the first version back', () => { ta.value = C.T[k].text; put({ tpl: { [k]: '' } }); }, 'link')); });
   v.replaceChildren(h('div', { className: 'setup' },
     h('div', {},
-      h('fieldset', {}, h('legend', {}, 'Your shop'), h('div', { className: 'grid' }, inp('Brand name', s.brand, x => ({ brand: x || 'Wexley' }), { id: 's-brand' }), inp('Your WhatsApp', s.whatsapp, x => ({ whatsapp: x }), { id: 's-wa', type: 'tel' }), inp("Tailor's WhatsApp", s.tailorPhone, x => ({ tailorPhone: x }), { id: 's-tailor', type: 'tel' }), h('div', { className: 'full' }, inp('Colours, with commas between', s.colours.join(', '), x => ({ colours: x.split(',').map(c => c.trim()).filter(Boolean) }), { id: 's-col' })))),
+      h('fieldset', {}, h('legend', {}, 'Your shop'), h('div', { className: 'grid' }, inp('Brand name', s.brand, x => ({ brand: x || 'Wexley' }), { id: 's-brand' }), inp('Product', s.product, x => ({ product: x || C.DEFAULTS.product }), { id: 's-product' }), inp('Your WhatsApp', s.whatsapp, x => ({ whatsapp: x }), { id: 's-wa', type: 'tel' }), inp("Tailor's WhatsApp", s.tailorPhone, x => ({ tailorPhone: x }), { id: 's-tailor', type: 'tel' }), h('div', { className: 'full' }, inp('Colours, with commas between', s.colours.join(', '), x => ({ colours: x.split(',').map(c => c.trim()).filter(Boolean) }), { id: 's-col' })))),
       h('fieldset', {}, h('legend', {}, 'Selling'), h('label', { className: 'check' }, chk, 'Pre-orders are open'), need.length ? h('p', { className: 'warn', style: 'margin-bottom:12px' }, 'Before you open pre-orders, add ' + need.join(', ') + '.') : null,
         h('div', { className: 'grid' }, inp('Price of one pair, ₦', s.price, x => ({ price: x }), Object.assign({ id: 's-price' }, n)), inp('Days to make a pair', s.makeDays, x => ({ makeDays: x }), Object.assign({ id: 's-days' }, n)), h('div', { className: 'full' }, field('Payment', plan)), s.payPlan === 'deposit' ? inp('Percent paid first', s.depositPct, x => ({ depositPct: Math.min(100, Math.max(10, x || 70)) }), Object.assign({ id: 's-pct' }, n)) : null, inp('Hours to pay an invoice', s.payHours, x => ({ payHours: x || 48 }), Object.assign({ id: 's-hours' }, n)))),
       h('fieldset', {}, h('legend', {}, 'Where buyers pay'), h('div', { className: 'grid' },  inp('Bank', s.account.bank, x => ({ account: { bank: x } }), { id: 's-bank' }), inp('Account number', s.account.number, x => ({ account: { number: x } }), { id: 's-acc', inputMode: 'numeric' }), h('div', { className: 'full' }, inp('Account name', s.account.name, x => ({ account: { name: x } }), { id: 's-accname' })), h('div', { className: 'full' }, inp('Card payment link, if you have one', s.payLink, x => ({ payLink: x }), { id: 's-link', type: 'url' })))),
@@ -345,14 +427,16 @@ function renderSetup() {
     h('div', {},
       h('fieldset', {}, h('legend', {}, 'Paste into WhatsApp Business'), h('p', { className: 'small' }, 'In the app, find Greeting message and Quick replies under the business tools.'), shopTexts(s).map(([t, x]) => h('div', { className: 'copy' }, h('b', {}, t), h('pre', {}, x), btn('Copy', () => copy(x))))),
       h('fieldset', {}, h('legend', {}, 'Size chart'), h('p', { className: 'small' }, "Finished trousers, in inches, all the way round. Correct it with your tailor before anyone pays."), chart, h('label', { className: 'check', style: 'margin-top:10px' }, h('input', { type: 'checkbox', id: 's-chart', checked: !!s.chartChecked, onchange: e => put({ chartChecked: e.target.checked }) }), 'My tailor has checked this chart')),
+      h('fieldset', {}, h('legend', {}, 'Notes for the tailor'), h('p', { className: 'small' }, 'These go on every size sheet.'), inp('One per line', s.tailorNotes, x => ({ tailorNotes: x }), { id: 's-tnotes', rows: 5 })),
       h('fieldset', {}, h('legend', {}, 'Terms on the invoice'), inp('One per line', s.terms, x => ({ terms: x }), { id: 's-terms', rows: 11 })),
       h('fieldset', {}, h('legend', {}, 'Message wording'), h('p', { className: 'small' }, 'Words in {brackets} fill in from the order. Keep them as they are.'), tpls),
       h('fieldset', {}, h('legend', {}, 'Practice, backup and sign out'), h('p', { className: 'small' }, 'A practice order uses made-up prices and a made-up account. It never counts in your totals.'), h('div', { className: 'acts' }, btn('Start a practice order', practice), btn('Save all orders as a sheet', exportCsv), h('form', { method: 'post', action: document.body.dataset.base + '/logout' }, h('button', { type: 'submit', style: 'width:100%' }, 'Sign out')))))));
 }
 async function exportCsv() {
-  const cols = ['name', 'handle', 'phone', 'stage', 'colours', 'waist', 'hip', 'thigh', 'length', 'fit', 'state', 'city', 'address', 'invoice', 'total', 'paid', 'readyBy', 'courier', 'tracking', 'created', 'notes'];
+  const cols = ['name', 'handle', 'phone', 'stage', 'colours', 'size by', 'letter', 'usual', 'height', 'finished waist', 'finished hip', 'finished thigh', 'finished inside leg', 'state', 'city', 'address', 'invoice', 'total', 'paid', 'readyBy', 'courier', 'tracking', 'created', 'notes'];
   const cell = x => { let t = String(x == null ? '' : x); if (/^[=+\-@\t]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
-  const rows = live().map(o => cols.map(c => cell(c === 'stage' ? C.stageName(o.stage) : c === 'colours' ? C.itemText(o) : c === 'invoice' ? o.inv && o.inv.no : c === 'total' ? o.inv && o.inv.total : c === 'paid' ? C.paidTotal(o) || '' : o[c])).join(','));
+  const fin = { 'finished waist': 'waist', 'finished hip': 'hip', 'finished thigh': 'thigh', 'finished inside leg': 'length' };
+  const rows = live().map(o => cols.map(c => cell(fin[c] ? (C.sizing(o, S().chart) || {})[fin[c]] : c === 'size by' ? C.BY[C.sizeBy(o)] : c === 'stage' ? C.stageName(o.stage) : c === 'colours' ? C.itemText(o) : c === 'invoice' ? o.inv && o.inv.no : c === 'total' ? o.inv && o.inv.total : c === 'paid' ? C.paidTotal(o) || '' : o[c])).join(','));
   try { await downloads.save({ filename: 'orders ' + fmtInput(new Date()) + '.csv', data: '\ufeff' + [cols.join(',')].concat(rows).join('\r\n') }); toast('Saved'); } catch (e) { if (!e || e.code !== 'declined') toast("The sheet didn't save. Try again."); }
 }
 
@@ -372,20 +456,24 @@ const tools = {
     const T = [['waist', 'Waist', 'Straight across the top, from edge to edge.', [8, 91, 2.5, 2.5]], ['hip', 'Hip', 'Across the widest part, below the pockets. Open any pleats first.', [3, 98, 17, 17]], ['thigh', 'Thigh', 'Across one leg, just below the crotch.', [2, 49, 33, 33]], ['length', 'Inside leg', 'From the crotch down the inside seam to the hem.', [49, 41, 31, 98.5]]];
     const lines = T.map(([k, , , [x1, x2, y1, y2]], i) => svg('line', { id: 'l-' + k, x1, x2, y1, y2, class: i ? '' : 'on' })), out = h('div', { id: 'sizeout', role: 'status' });
     const check = () => {
-      const o = { fit: sizeIn.fit }; T.forEach(([k]) => { const v = C.num(sizeIn[k]); o[k] = v && sizeIn.cm ? Math.round(v / 2.54 * 4) / 4 : v; });
-      const bad = C.measureProblems(o), z = !bad.length && C.sizing(o, s.chart);
-      out.replaceChildren(...[bad.length ? h('p', { className: 'warn' }, bad.join(' ')) : null, z ? h('div', { className: 'size' }, h('span', { className: 'num' }, z.size || '?'), h('div', {}, h('b', {}, z.size ? 'Base size from the chart' : 'Outside the chart'), z.notes.map(x => h('div', { className: 'small' }, x)))) : null,
-        z && o.thigh && o.length ? h('p', { className: 'ok' }, 'Finished pair, all the way round: waist ' + C.inch(o.waist * 2) + ', hip ' + C.inch(o.hip * 2) + ', thigh ' + C.inch(C.cutThigh(o, s.chart)) + '. Inside leg ' + C.inch(o.length) + '. All in inches.') : null].filter(Boolean));
+      const o = { sizeBy: 'pair', fit: sizeIn.fit }; T.forEach(([k]) => { const v = C.num(sizeIn[k]); o[k] = v && sizeIn.cm ? Math.round(v / 2.54 * 4) / 4 : v; });
+      const bad = T.some(([k]) => o[k]) ? C.measureProblems(o, s.chart) : [];
+      out.replaceChildren(...sizeCard(!bad.length && C.sizing(o, s.chart), bad));
     };
     const unit = h('select', { id: 'z-unit', onchange: () => { sizeIn.cm = unit.value === 'cm'; check(); } }, h('option', { value: 'in' }, 'Inches'), h('option', { value: 'cm', selected: sizeIn.cm }, 'Centimetres'));
     const fit = h('select', { id: 'z-fit', onchange: () => { sizeIn.fit = fit.value; check(); } }, ['Relaxed', 'Closer'].map(f => h('option', { selected: sizeIn.fit === f }, f)));
-    $('#view-sizes').replaceChildren(h('h2', {}, 'How to measure'), h('p', {}, 'Use a pair that already fits, not the body and not stretchy jeans. Zip and button it, lay it flat, and measure straight across. The book does the doubling.'),
+    $('#view-sizes').replaceChildren(
+      h('h2', {}, 'S to XXL ', s.chartChecked ? null : h('span', { className: 'tag' }, 'Draft')), h('p', {}, 'The buyer picks a letter. The number they wear now sets the waist, because one letter covers several.' + (s.chartChecked ? '' : ' These are a draft until your tailor corrects them.')),
+      h('div', { className: 'chart read' }, h('table', {}, h('thead', {}, h('tr', {}, ['Letter', 'Waist they wear', 'Hips, body'].map(x => h('th', {}, x)))), h('tbody', {}, C.letterChart(s.chart).map(r => h('tr', {}, h('td', {}, h('b', {}, r.letter)), h('td', {}, r.from + ' to ' + r.to), h('td', {}, r.hipFrom + ' to ' + r.hipTo)))))),
+      h('h2', {}, 'Custom size from photos'), h('p', {}, 'Two photos beside a plain A4 sheet, their height, and a string around the waist and hips. Photos taken at home are about 1.5 inches out on average, and can be more than 3 inches out. So the string sets the waist, and the photos catch a mistake.'),
+      h('div', { className: 'acts narrow' }, btn('Try it with two photos', () => openPhotos(null))),
+      h('h2', {}, 'Measure a pair that fits'), h('p', {}, 'The most exact way. Use a pair that already fits, not the body and not stretchy jeans. Zip and button it, lay it flat, and measure straight across. The book does the doubling.'),
       h('div', { className: 'tape' }, h('div', { className: 'pic' }, h('img', { src: '/trouser-files/flat.webp', alt: 'Beige trousers laid flat, with lines showing where to measure' }), svg('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none', 'aria-hidden': 'true' }, ...lines)),
         h('div', {}, h('div', { className: 'grid' }, field('Unit', unit), field('Fit', fit)), T.map(([k, n, tip], i) => h('div', { className: 'f' }, h('label', { htmlFor: 'z-' + k }, n), h('p', { id: 'z-' + k + '-t', className: 'small' }, tip), h('input', { id: 'z-' + k, inputMode: 'decimal', value: sizeIn[k] || '', 'aria-describedby': 'z-' + k + '-t', onfocus: () => lines.forEach((l, j) => l.classList.toggle('on', i === j)), oninput: e => { sizeIn[k] = e.target.value; check(); } }))), out,
           h('p', { className: 'small' }, 'Nothing here is saved. To keep a buyer’s numbers, put them in the order.'))),
-      h('h2', {}, 'Send this to a buyer'), h('p', {}, 'They copy it, fill it in and send it back. Paste the reply into their order and the book reads it.'), copyBox(C.howTo(s)),
-      h('h2', {}, 'Size chart ', s.chartChecked ? null : h('span', { className: 'tag' }, 'Draft')), h('p', {}, s.chartChecked ? 'Finished trousers, in inches, all the way round.' : 'Finished trousers, in inches, all the way round. This is a draft until your tailor corrects it.'),
-      h('div', { className: 'chart read' }, h('table', {}, h('thead', {}, h('tr', {}, ['Size', 'Waist', 'Hip', 'Thigh', 'Hem'].map(x => h('th', {}, x)))), h('tbody', {}, s.chart.map(r => h('tr', {}, ['size', 'waist', 'hip', 'thigh', 'hem'].map(k => h('td', {}, k === 'size' ? h('b', {}, r[k]) : r[k]))))))),
+      h('h2', {}, 'Finished trousers'), 
+      h('p', {}, 'What the tailor makes for each size, in inches, all the way round.'),
+      h('div', { className: 'chart read' }, h('table', {}, h('thead', {}, h('tr', {}, ['Size', 'Letter', 'Waist', 'Hip', 'Thigh', 'Hem'].map(x => h('th', {}, x)))), h('tbody', {}, s.chart.map(r => h('tr', {}, ['size', 'letter', 'waist', 'hip', 'thigh', 'hem'].map(k => h('td', {}, k === 'size' ? h('b', {}, r[k]) : r[k]))))))),
       h('p', { className: 'small', style: 'margin-top:10px' }, 'You can change the chart in ', h('a', { href: '#setup' }, 'Setup'), '.')); check();
   },
   delivery() {

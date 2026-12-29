@@ -55,7 +55,7 @@ label{font-weight:600;font-size:15px;display:block}label>input,label>select,labe
 .qty>div{display:flex;align-items:center;justify-content:space-between;border:1.5px solid var(--line);border-radius:8px;padding:2px 4px 2px 10px}
 .qty button{min-height:44px;width:40px;padding:0;border:0;font-size:22px}
 .qty span{display:flex;align-items:center;gap:0}.qty output{min-width:18px;text-align:center;font-weight:700}
-.size{display:flex;gap:14px;align-items:center;margin-top:14px}.size .num{font-size:50px;color:var(--redtext)}
+.size{display:flex;gap:14px;align-items:center;margin-top:14px}.size .num{flex:none;font-size:50px;color:var(--redtext)}
 .inv{background:#fffdf7;color:#241412;border-radius:6px;overflow:hidden;border:1.5px solid var(--line);margin-top:4px}
 .inv header{background:#740b19;color:var(--cream);padding:14px 16px;display:flex;justify-content:space-between;align-items:center}
 .inv header .num{font-size:26px;text-transform:uppercase}
@@ -97,3 +97,8 @@ main>.copy{background:var(--card);border:0;border-radius:12px;padding:16px;max-w
 .fee{font-size:44px;color:var(--redtext);margin:2px 0 8px}.narrow{max-width:560px}#feeout{margin-top:16px}main a:not(.btn){color:var(--redtext);text-underline-offset:3px}h2 .tag{font-family:"Libre Franklin",sans-serif;letter-spacing:0}
 @media(max-width:480px){.tabs{gap:0;justify-content:space-between}.tabs a{padding-inline:6px;font-size:15.5px}}
 @media(min-width:760px){.tape{grid-template-columns:240px minmax(0,520px);gap:40px}}
+dialog.wide{width:min(900px,calc(100vw - 24px))}.photo canvas{display:block;border-radius:8px}.mark{display:grid;grid-template-columns:minmax(0,1fr) 116px;gap:12px;align-items:start}#ph-canvas{width:auto;max-width:100%;max-height:62dvh;margin:auto;touch-action:none;cursor:crosshair}.zoom{width:100%;border:1.5px solid var(--line)}
+.nudge{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}.nudge button{padding:0;min-height:44px}.mark .acts>*{flex:1 1 100%;padding-inline:6px}.pts{list-style:none;padding:0;margin:0 0 8px;display:grid;gap:6px;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr))}.pts button{width:100%;border-color:var(--line);color:var(--ink);justify-content:flex-start;text-align:left;font-size:15px}.pts button[aria-pressed=true]{border-color:var(--redtext);color:var(--redtext)}
+input[type=file]{padding:9px;font-size:14px}.chart select{padding:4px;min-height:44px}#ph-say{min-height:3em}
+@media(min-width:760px){.mark{grid-template-columns:minmax(0,1fr) 220px}}
+.path+.small{margin-top:14px}

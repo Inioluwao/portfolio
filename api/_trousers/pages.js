@@ -70,19 +70,20 @@ exports.bookPage = base => `<!DOCTYPE html>
 
 <template id="guide-html">
   <h2>From a comment to a paid pre-order</h2>
-  <div class="phase"><h3>First, get their size</h3><p>Nobody pays yet. You need the name, size and colour before you can offer the pre-order.</p></div>
+  <div class="phase"><h3>The buyer's three steps</h3><p>Colour, size, then location and invoice. You send each step in WhatsApp, paste their answer into the order, and the book moves on to the next one.</p></div>
   <ol class="path">
-    <li><h4>The buyer comments 2027</h4><p><b>You:</b> reply under the comment with the ready line, asking for a message. That way the chat is theirs and stays open.</p><p><b>Recorded:</b> paste the TikTok names into Add buyers, one per line. They go in as Interested.</p></li>
-    <li><h4>The buyer messages you</h4><p><b>You:</b> open the name here and send "Ask for the size". It says how to measure a pair that already fits, with a short form to copy and fill in.</p><p><b>Recorded:</b> the date you asked, so the book can tell you who went quiet after two days.</p></li>
-    <li><h4>The buyer sends the measurements</h4><p><b>You:</b> copy the reply and paste it into the order. The book reads the numbers and warns you if one looks wrong. You can also type them in.</p><p><b>Recorded:</b> waist, hip, thigh, inside leg, fit, colour, state and city. Tick the box if they said yes to messages. The order moves to Size in.</p></li>
-    <li><h4>If pre-orders aren't open yet</h4><p><b>You:</b> send "Confirm the size". Then nothing until you open them.</p><p><b>Recorded:</b> the totals by colour and size above your order list. Use them to decide which fabric to buy.</p></li>
+    <li><h4>Step 1: colour</h4><p><b>You:</b> reply under their 2027 comment so they message you, then send "Step 1". They answer with a number.</p><p><b>By itself:</b> the book reads the colour and moves to the size.</p></li>
+    <li><h4>Step 2: size</h4><p><b>You:</b> send "Step 2". They answer like this: L, 36, 5'10.</p><p><b>By itself:</b> the book works out the waist, hip, thigh, hem and leg, and warns you if the letter and the number don't match.</p></li>
+    <li><h4>Step 2, custom size</h4><p><b>You:</b> if they reply CUSTOM, send the photo steps. Paste their height and string numbers, then tap Size from photos and mark the points on both pictures.</p><p><b>By itself:</b> the book works out the size and warns you if the string and the photos disagree. The string sets the waist. When you have the size, delete their photos from the chat and your phone.</p></li>
+    <li><h4>Step 3: location and invoice</h4><p><b>You:</b> send "Step 3". It has the price, the delivery cost, the ready time, a note that the pictures are AI, and the refund promise. They fill in their address and send it back.</p><p><b>By itself:</b> if nothing is missing, the invoice is made as soon as you read their reply. If something is missing, the book says what. You send the message and share the PDF.</p></li>
   </ol>
-  <div class="phase"><h3>Then take the pre-order</h3><p>Fill in your price, days to make a pair and bank account in Setup, then turn on "Pre-orders are open". Every buyer whose size is in then shows "Offer the pre-order".</p></div>
+  <p class="small">If pre-orders aren't open yet, take the colour and size, send "Confirm the size", and stop there. To open them, fill in your price, days to make a pair and bank account in Setup, then turn on "Pre-orders are open".</p>
+  <div class="phase"><h3>After the invoice</h3><p>Each stage has its own message for the buyer. If they ask where their order is at any time, send "Where is my order?".</p></div>
   <ol class="path" start="5">
-    <li><h4>The buyer says yes</h4><p><b>You:</b> send "Offer the pre-order" first. It gives the price and the days to make a pair, says the pictures are AI, and promises their money back if you miss the date. When they say yes, tap Make the invoice. The delivery fee comes from the buyer's state, and the number, items, total, account and ready time fill in by themselves. The invoice says if the pair comes to the door or waits at a courier's centre. Send the message, and attach the PDF if they want one.</p><p><b>Recorded:</b> the invoice exactly as sent. If you change the order later, the book asks you to update it.</p></li>
-    <li><h4>The buyer pays</h4><p><b>You:</b> open your bank app and look for the invoice number and the amount. Never go by a screenshot. Then tap Record the payment.</p><p><b>Recorded:</b> amount, date and ready date. The invoice becomes a receipt.</p></li>
-    <li><h4>The tailor makes it</h4><p><b>You:</b> send the tailor's sheet, collect the pair a few days early and measure it against the sheet.</p><p><b>Recorded:</b> the due date. The book tells you when it's close and when it's late.</p></li>
-    <li><h4>It goes out and arrives</h4><p><b>You:</b> send the photo, confirm the address, add the waybill number. After it arrives, ask how it fits, then ask for a photo.</p><p><b>Recorded:</b> courier, waybill number and delivery date.</p></li>
+    <li><h4>The buyer pays</h4><p><b>You:</b> open your bank app and look for the invoice number and the amount. Never go by a screenshot. Then tap Record the payment.</p><p><b>By itself:</b> the invoice becomes a receipt, and the ready date is set.</p></li>
+    <li><h4>The tailor makes it</h4><p><b>You:</b> send the size sheet, as a message or a PDF, then tell the buyer it's with the tailor. Collect the pair a few days early and measure it against the sheet.</p><p><b>By itself:</b> the sheet is filled in from the buyer's size, with no name or phone number on it. The book tells you when the date is close.</p></li>
+    <li><h4>It goes out</h4><p><b>You:</b> send the photo, confirm the address, add the waybill number.</p><p><b>By itself:</b> the message with the courier and number is filled in.</p></li>
+    <li><h4>It arrives</h4><p><b>You:</b> ask how it fits, then ask for a photo of them wearing it.</p></li>
   </ol>
 
   <h2>When something goes wrong</h2>
@@ -98,9 +99,11 @@ exports.bookPage = base => `<!DOCTYPE html>
   <div class="scroll"><table><thead><tr><th>Step</th><th>Free and automatic</th><th>You tap</th></tr></thead><tbody>
     <tr><td class="name">First WhatsApp message</td><td>WhatsApp Business sends your greeting</td><td>Nothing</td></tr>
     <tr><td class="name">TikTok comment</td><td>Nothing. TikTok doesn't let a comment start an automatic message in Nigeria yet</td><td>Paste one line under the comment</td></tr>
-    <tr><td class="name">Size details</td><td>The book reads the reply and checks the numbers</td><td>Copy and paste it here</td></tr>
+    <tr><td class="name">Colour, size and location</td><td>The book reads the reply, works out the size and moves to the next step</td><td>Paste the reply here</td></tr>
+    <tr><td class="name">Size from photos</td><td>The sums, and a warning if the string disagrees</td><td>Mark 17 points on two photos</td></tr>
+    <tr><td class="name">Size sheet for the tailor</td><td>Filled in from the order, as a message and a PDF</td><td>Open WhatsApp, then Send</td></tr>
     <tr><td class="name">Every other message</td><td>Filled in from the order</td><td>Open WhatsApp, then Send</td></tr>
-    <tr><td class="name">Invoice and receipt</td><td>Number, items, total, account and PDF</td><td>Send the message, attach the PDF</td></tr>
+    <tr><td class="name">Invoice and receipt</td><td>Made when the location comes in: number, items, total, account and PDF</td><td>Send the message, share the PDF</td></tr>
     <tr><td class="name">Payment</td><td>Nothing. Transfers to Moniepoint aren't matched to orders</td><td>Find the invoice number in the bank app, then record it</td></tr>
     <tr><td class="name">Chasing and due dates</td><td>The book sorts what needs you to the top</td><td>Open the book once a day</td></tr>
   </tbody></table></div>
@@ -118,6 +121,7 @@ exports.bookPage = base => `<!DOCTYPE html>
 
 <script src="/trouser-files/core.js"></script>
 <script src="/trouser-files/store.js"></script>
+<script src="/trouser-files/photo.js"></script>
 <script src="/trouser-files/app.js"></script>
 </body>
 </html>`;
