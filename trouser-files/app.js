@@ -186,8 +186,9 @@ function refundDialog(o) {
     btn('Agree the refund', () => { const n = C.num(a.value); if (!n || n > paid) { toast('The refund has to be between ₦1 and ' + C.money(paid) + '.'); return; } closeDlg(); save(o.id, { refund: n, stage: 'refund', sent: { refund: null, refunded: null } }, 'Refund of ' + C.money(n) + ' agreed'); }, 'main'));
 }
 function removeDialog(o) {
-  const m = C.fill('removed', o, SF(o)).text;
-  ask('Delete ' + C.label(o) + '?', [h('p', {}, 'This deletes the name, number, address and measurements for good.'), !o.practice && h('p', { className: 'small' }, 'If they asked you to delete their details, copy this first: "' + m + '"')].filter(Boolean),
+  const m = C.fill('removed', o, SF(o)).text, paid = o.practice ? 0 : C.paidTotal(o);
+  ask('Delete ' + C.label(o) + '?', [h('p', {}, 'This deletes the order for good, with the name, number, address and measurements.'),
+    paid > 0 && h('p', { className: 'warn' }, 'They paid ' + C.money(paid) + '. Deleting this also deletes your record of the payment' + (['refund', 'closed'].includes(o.stage) ? '.' : ', and it doesn\u2019t refund them.')), !o.practice && h('p', { className: 'small' }, 'If they asked you to delete their details, copy this first: "' + m + '"')].filter(Boolean),
     btn('Delete for good', () => { closeDlg(); orders = orders.filter(x => x !== o); write('orders/' + o.id, 'delete'); go('orders'); toast('Deleted'); }, 'main'), !o.practice && btn('Copy the message', () => copy(m)));
 }
 function release(o) { save(o.id, { stage: 'sized', inv: null, released: o.inv.no, sent: { invoice: null, remind: null, release: null } }, 'Pre-order cancelled. Invoice ' + o.inv.no + ' is no longer valid'); }
@@ -328,9 +329,8 @@ function renderTrouble(o) {
   if (['paid', 'making', 'checked'].includes(o.stage)) b.push(btn("We're late", () => lateDialog(o)));
   if (['sent', 'done'].includes(o.stage)) b.push(btn("Doesn't fit: our mistake", () => save(o.id, { stage: 'fixing', fault: 'ours', sent: { fixours: null } }, "Doesn't match the invoice. Our mistake")), btn("Doesn't fit: their number was off", () => save(o.id, { stage: 'fixing', fault: 'buyer', sent: { fixbuyer: null } }, 'A measurement was off. One free adjustment')));
   if (paid && !['refund', 'closed'].includes(o.stage)) b.push(btn('They want a refund', () => refundDialog(o)));
-  if (!paid || o.practice || o.stage === 'closed') b.push(btn('Delete this buyer', () => removeDialog(o)));
   const ok = C.ALL.filter(s => o.inv || ['waitlist', 'sizing', 'sized', 'closed'].includes(s.k)), sel = h('select', { id: 'fixstage', onchange: () => { fieldSig = ''; save(o.id, { stage: sel.value }, 'Stage changed by hand to ' + C.stageName(sel.value)); } }, ok.map(s => h('option', { value: s.k, selected: s.k === o.stage }, s.name)));
-  return h('section', {}, h('details', {}, h('summary', {}, 'Something went wrong'), h('div', { className: 'acts', style: 'margin:4px 0 14px' }, b), field('Pressed the wrong button? Set the stage by hand', sel)),
+  return h('section', {}, h('details', {}, h('summary', {}, 'Something went wrong'), b.length ? h('div', { className: 'acts', style: 'margin:4px 0 14px' }, b) : null, field('Pressed the wrong button? Set the stage by hand', sel)),
     (o.replies || []).length ? h('details', {}, h('summary', {}, 'What they sent'), h('ul', { className: 'hist' }, o.replies.slice().reverse().map(x => h('li', { style: 'white-space:pre-wrap' }, h('time', {}, C.day(x.at)), '\n' + x.text)))) : null,
     h('details', {}, h('summary', {}, 'History'), h('ul', { className: 'hist' }, (o.history || []).slice().reverse().map(x => h('li', {}, h('time', {}, new Date(x.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })), ' ', x.text)))));
 }
@@ -379,7 +379,7 @@ function renderDetail(opt = {}) {
   let F = $('#d-fields'); const focus = document.activeElement;
   if (!F || box.dataset.id !== o.id) { box.dataset.id = o.id; box.replaceChildren(h('section', { className: 'dhead', id: 'd-head' }), h('div', { id: 'd-next' }), h('div', { id: 'd-inv' }), h('section', { id: 'd-fields' }), h('div', { id: 'd-trouble' })); F = $('#d-fields'); fieldSig = ''; $('#d-next').addEventListener('focusout', e => { if (['TEXTAREA', 'INPUT'].includes(e.target.tagName)) render({ keepFields: true }); }); }
   const contact = [o.practice && 'Made-up details', o.handle && '@' + o.handle, o.phone, C.place(o)].filter(Boolean).join(', ');
-  $('#d-head').replaceChildren(...[btn('← All orders', () => go('orders'), 'link back'), h('h2', {}, C.label(o)), h('div', {}, contact), bar(o), progress(o)].filter(Boolean));
+  $('#d-head').replaceChildren(...[h('div', { className: 'dtop' }, btn('← All orders', () => go('orders'), 'link back'), btn('Delete order', () => removeDialog(o), 'link del')), h('h2', {}, C.label(o)), h('div', {}, contact), bar(o), progress(o)].filter(Boolean));
   const N = $('#d-next'), inside = N.contains(focus);
   if (!inside || !['TEXTAREA', 'INPUT'].includes(focus.tagName) || opt.all) {
     N.replaceChildren(renderNext(o));

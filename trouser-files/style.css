@@ -102,3 +102,4 @@ dialog.wide{width:min(900px,calc(100vw - 24px))}.photo canvas{display:block;bord
 input[type=file]{padding:9px;font-size:14px}.chart select{padding:4px;min-height:44px}#ph-say{min-height:3em}
 @media(min-width:760px){.mark{grid-template-columns:minmax(0,1fr) 220px}}
 .path+.small{margin-top:14px}
+.dtop{display:flex;justify-content:space-between;gap:12px}.dtop .del{margin-left:auto}
