@@ -255,10 +255,11 @@
       const paid = paidTotal(o), due = v.dueNow == null ? v.total : v.dueNow, items = v.items || [], pays = (o.payments || []).filter(p => +p.amount).slice().sort((a, b) => new Date(a.at) - new Date(b.at));
       if (o.stage === 'unpaid') { out.unpaid++; out.waiting += Math.max(0, due - paid); continue; }
       if (o.stage === 'refund' || (o.stage === 'closed' && o.refund)) { if (inside(o.stageAt)) { out.refunds++; out.refunded += +o.refund || 0; out.kept += Math.max(0, paid - (+o.refund || 0)); } continue; }
-      if (['waitlist', 'sizing', 'sized'].includes(o.stage) || !paid || paid < due) continue;
+      // Past "Invoice sent" an order is sold, even if a later change to it left something to collect.
+      if (['waitlist', 'sizing', 'sized'].includes(o.stage) || !paid || (o.stage === 'closed' && paid < due)) continue;
       const goods = v.total - (+v.fee || 0); let sum = 0, sold = null;
       for (const p of pays) {
-        const a = sum; sum += +p.amount; if (!sold && sum >= due) sold = p.at;
+        const a = sum; sum += +p.amount; if (!sold && sum >= Math.min(due, paid)) sold = p.at;
         if (!inside(p.at)) continue;
         const part = (lo, hi) => Math.max(0, Math.min(sum, hi) - Math.max(a, lo));
         out.goods += part(0, goods); out.fees += part(goods, v.total); out.extra += part(v.total, Infinity);
@@ -288,8 +289,20 @@
     const s = sums(o, S), r = route(o, S), z = sizing(o, S.chart) || {};
     return { no, at: now, items: (o.items || []).filter(i => i.qty > 0).map(i => ({ colour: i.colour, qty: i.qty })), price: s.price, fee: s.fee, zone: place(o), how: howText(o, r), courier: r ? r.courier : '', total: s.total, dueNow: s.dueNow, balance: s.balance,
       product: S.product || '', account: S.account, payLink: S.payLink || '', makeDays: S.makeDays, payBy: new Date(new Date(now).getTime() + S.payHours * 36e5).toISOString(),
-      size: z.size || null, letter: z.by === 'chart' ? z.letter : z.by === 'body' ? 'Custom' : '', waist: z.waist ? z.waist / 2 : null, hip: z.hip ? z.hip / 2 : null, thigh: z.thigh ? z.thigh / 2 : 0, length: z.length || null, fit: o.fit || 'Relaxed', name: o.name, phone: o.phone || '', terms: S.terms };
+      size: z.size || null, letter: z.by === 'chart' ? z.letter : z.by === 'body' ? 'Custom' : '', waist: z.waist ? z.waist / 2 : null, hip: z.hip ? z.hip / 2 : null, thigh: z.thigh ? z.thigh / 2 : 0, length: z.length || null, fit: o.fit || 'Relaxed', name: o.name, phone: o.phone || '', terms: S.terms, state: o.state || '', own: blankFee(o.fee) };
   }
+  // The invoice again after a detail changed. It keeps its number, dates, price and account, so a later change in Setup never slips into it.
+  // The delivery fee moves only when the state or the order's own fee does. Gives null while something is still missing.
+  function reinvoice(o, S, was) {
+    const v = o.inv, base = 'state' in v ? v : { state: String(v.zone || '').split(', ').pop(), own: blankFee(was.fee) };
+    const same = base.state === (o.state || '') && base.own === blankFee(o.fee), x = same ? Object.assign({}, o, { fee: v.fee }) : o;
+    const T = Object.assign({}, S, { price: v.price, account: v.account || S.account, payLink: v.payLink || '', makeDays: v.makeDays || S.makeDays, product: v.product, terms: v.terms, payPlan: v.balance ? 'deposit' : 'full', depositPct: v.balance ? v.dueNow / v.total * 100 : 100 });
+    if (!pairs(o) || invoiceNeeds(x, T).length) return null;
+    const inv = Object.assign(makeInvoice(x, T, v.no, v.at), { payBy: v.payBy, own: blankFee(o.fee) }), diff = ks => ks.some(k => plain(inv[k]) !== plain(v[k]));
+    return { inv, made: diff(['items', 'waist', 'hip', 'thigh', 'length', 'fit']), changed: diff(v.letter == null ? [] : ['letter']) || diff(['items', 'fee', 'zone', 'how', 'total', 'waist', 'hip', 'thigh', 'length', 'fit', 'name']) };
+  }
+  const blankFee = f => f == null || f === '' ? null : +f;
+  const plain = v => JSON.stringify(v == null ? null : v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.keys(x).sort().map(y => [y, x[y]]) : x);
   const invoiceChanged = (o, S) => { if (!o.inv) return false; const a = makeInvoice(o, S, o.inv.no, o.inv.at), k = ['items', 'price', 'fee', 'zone', 'how', 'total', 'dueNow', 'waist', 'hip', 'thigh', 'length', 'fit', 'name', 'account', 'payLink'];
     const sort = v => v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v).sort().map(x => [x, v[x]]) : v;
     return k.some(x => JSON.stringify(Array.isArray(a[x]) ? a[x].map(sort) : sort(a[x])) !== JSON.stringify(Array.isArray(o.inv[x]) ? o.inv[x].map(sort) : sort(o.inv[x]))); };
@@ -454,6 +467,7 @@ Inside leg:`;
       case 'unpaid': {
         const over = new Date(now) > new Date(o.inv.payBy);
         if (invoiceChanged(o, S)) return [2, 'Details changed. Update the invoice'];
+        if (paidTotal(o) >= o.inv.dueNow) return [1, 'The payment is recorded. Press Next'];
         if (over) return [2, 'Not paid in time. Cancel the pre-order'];
         if (!sent.invoice) return [1, 'Send the invoice'];
         if (!sent.remind && h('invoice') > 24) return [2, 'Not paid yet. Send a reminder'];
@@ -474,6 +488,6 @@ Inside leg:`;
       default: return [0, 'Closed'];
     }
   }
-  const api = { STATES, ROUTES, GIG, FEZ, place, route, howText, STAGES, SIDE, ALL, stageName, CHART, DEFAULTS, PRACTICE, withDefaults, settingsFor, num, inch, money, phoneIntl, cleanHandle, first, label, pairs, itemText, sizing, sizeBy, BY, LETTERS, letterChart, heightIn, legFromHeight, fromPhotos, SHEETS, stepOf, needStep, productName, feeRange, colourList, sizeList, EASE, WHERE, measureProblems, isSized, missingSize, readHandles, sums, stats, paidTotal, invoiceNeeds, makeInvoice, invoiceChanged, nextInvoiceNo, invoiceCode, day, longDay, addDays, hoursSince, T, FIXED_KEYS, FLOW, blank, doorTowns, fill, todo, howTo, payText };
+  const api = { STATES, ROUTES, GIG, FEZ, place, route, howText, STAGES, SIDE, ALL, stageName, CHART, DEFAULTS, PRACTICE, withDefaults, settingsFor, num, inch, money, phoneIntl, cleanHandle, first, label, pairs, itemText, sizing, sizeBy, BY, LETTERS, letterChart, heightIn, legFromHeight, fromPhotos, SHEETS, stepOf, needStep, productName, feeRange, colourList, sizeList, EASE, WHERE, measureProblems, isSized, missingSize, readHandles, sums, stats, paidTotal, invoiceNeeds, makeInvoice, reinvoice, invoiceChanged, nextInvoiceNo, invoiceCode, day, longDay, addDays, hoursSince, T, FIXED_KEYS, FLOW, blank, doorTowns, fill, todo, howTo, payText };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);

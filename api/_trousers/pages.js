@@ -71,7 +71,7 @@ exports.bookPage = base => `<!DOCTYPE html>
 
 <template id="guide-html">
   <h2>From a comment to a paid pre-order</h2>
-  <div class="phase"><h3>The buyer's three steps</h3><p>Colour, size, then location and invoice. For each step you send a message in WhatsApp, fill in their answer on the order, and press Next. An order never moves on until you press Next, and the button tells you what's still missing.</p></div>
+  <div class="phase"><h3>The buyer's three steps</h3><p>Colour, size, then location and invoice. For each step you send a message in WhatsApp, fill in their answer on the order, and press Next. An order never moves on until you press Next, and the button tells you what's still missing. To change something later, press Back or tap an earlier step number. If there's already an invoice, it updates to match.</p></div>
   <ol class="path">
     <li><h4>Step 1: colour</h4><p><b>You:</b> reply under their "trouser" comment so they message you, then send "Step 1". They answer with a number.</p><p><b>Then:</b> tick that colour on the order. The numbers match the message.</p></li>
     <li><h4>Step 2: size</h4><p><b>You:</b> send "Step 2". They answer like this: L, 36, 5'10. Pick the letter and type the two numbers.</p><p><b>By itself:</b> the book works out the waist, hip, thigh, hem and leg, and warns you if the letter and the number don't match.</p></li>
