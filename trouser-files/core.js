@@ -58,7 +58,6 @@
   const DOOR = { Abuja: '*', Lagos: '*', Ogun: 'abeokuta|sango|ota|ijebu ode', Oyo: 'ibadan', Osun: 'oshogbo|osogbo|ife', Ondo: 'akure', Ekiti: 'ado ekiti|ado', Kwara: 'ilorin', Rivers: 'port harcourt|portharcourt|ph', Edo: 'benin', Delta: 'warri|ughelli|asaba', 'Akwa Ibom': 'uyo|eket', 'Cross River': 'calabar', Abia: 'aba|umuahia', Anambra: 'awka|onitsha', Enugu: 'enugu', Imo: 'owerri', Ebonyi: 'abakaliki', Kaduna: 'kaduna|zaria', Kano: 'kano', Sokoto: 'sokoto', Plateau: 'jos', Niger: 'minna', Nasarawa: 'lafia', Kogi: 'lokoja', Benue: 'makurdi', Bauchi: 'bauchi', Adamawa: 'yola' };
   const FAR = /\b(epe|badagry|gwagwalada|kuje|kwali|abaji|bwari)\b/;
   const place = o => [o.city, o.state].filter(Boolean).filter((x, i, a) => i === 0 || x.toLowerCase() !== a[0].toLowerCase()).join(', ');
-  const readState = t => { const s = String(t || '').toLowerCase(); if (/\bfct\b|abuja/.test(s)) return 'Abuja'; return STATES.find(x => new RegExp('\\b' + x.toLowerCase() + '\\b').test(s)) || ''; };
   // Fee, courier, and door or collection for one buyer. how is '' until the city is known.
   function route(o, S) {
     if (!o.state) return null;
@@ -229,63 +228,11 @@
   };
   const isSized = o => !missingSize(o).length;
   // The buyer's three steps. needStep is the first one with something missing. stepOf is the one the order is on:
-  // an order stays there until you press Next, so typing or pasting never moves it.
+  // an order stays there until you press Next, so filling in details never moves it.
   const needStep = o => !pairs(o) ? 'colour' : !isSized(o) ? 'size' : 'place';
   const STEP_STAGE = { colour: 'waitlist', size: 'sizing', place: 'sized' };
   const stepOf = o => Object.keys(STEP_STAGE).find(k => STEP_STAGE[k] === o.stage) || needStep(o);
-  const stageFor = o => Object.values(STEP_STAGE).includes(o.stage) ? STEP_STAGE[needStep(o)] : o.stage;
 
-  // Reads a buyer's reply: the filled form, or plain words such as "waist 17, hip 21.5".
-  function readMessage(text, colours) {
-    const out = {}, cm = /\d\s*cm\b/i.test(text);
-    const line = l => { const all = [...text.matchAll(new RegExp('^\\W*' + l + '(?:[^\\S\\n]*\\([^)\\n]*\\))?[^\\S\\n]*[:=-][^\\S\\n]*(.*)$', 'gim'))].map(m => m[1].trim()).filter(Boolean); return all.length ? all[all.length - 1] : ''; };
-    const size = l => { let t = line(l); if (num(t) === null) { const m = text.match(new RegExp('\\b' + l + '\\b[^\\d\\n]{0,20}(\\d+(?:[.,]\\d+)?(?:\\s+\\d/\\d|\\s*[½¼¾])?\\s*(?:cm)?)', 'i')); t = m ? m[1] : ''; } return t.replace(/(\d),(\d)/, '$1.$2'); };
-    const m = l => { const t = size(l); let v = num(t); if (v && cm && !/\bin(ch(es)?)?\b|"/i.test(t)) v = q(v / 2.54); return v; };
-    out.name = line('name'); out.usual = num(size('(?:usual )?size'));
-    out.waist = m('waist'); out.hip = m('hips?'); out.thigh = m('thighs?'); out.length = m('(?:inside leg|length|inseam)');
-    out.handle = cleanHandle(line('tiktok')); out.phone = line('whatsapp'); out.email = line('e-?mail'); out.city = line('(?:city|town)(?: or town)?'); out.state = readState(line('state')) || readState(line('city')); out.height = line('height');
-    const fit = line('fit'); if (fit) out.fit = /clos|slim|straight/i.test(fit) ? 'Closer' : 'Relaxed';
-    const cl = line('colou?rs?') || (/our colours are/i.test(text) ? '' : (colours || DEFAULTS.colours).filter(c => new RegExp('\\b' + c + '\\b', 'i').test(text)).join(', '));
-    if (cl) {
-      const known = colours || DEFAULTS.colours, low = cl.toLowerCase();
-      out.items = known.filter(c => low.includes(c.toLowerCase())).map(c => {
-        const n = low.match(new RegExp('(\\d+)\\s*(?:x\\s*)?' + c.toLowerCase())); return { colour: c, qty: n ? Math.min(9, +n[1]) : 1 };
-      });
-    }
-    if (/when (?:pre-?)?orders open[^:\n]*:\s*yes/i.test(text)) out.consent = true;
-    const found = ['waist', 'hip', 'thigh', 'length'].filter(k => out[k]).length;
-    for (const k in out) if (out[k] === '' || out[k] === null || (Array.isArray(out[k]) && !out[k].length)) delete out[k];
-    return { found, data: out };
-  }
-  // Reads a reply to whichever step the buyer is on, so "2" is a colour at step 1 and "L, 36, 5'10" is a size at step 2.
-  function readReply(text, o, S) {
-    const step = stepOf(o), given = {}, str = [];
-    let t = String(text).replace(/[’′]/g, "'").replace(/^\W*string (waist|hips?)\b[^\d\n]*(\d+(?:[.,]\d+)?(?:[^\S\n]+\d\/\d|[^\S\n]*[½¼¾])?)[^\S\n]*(cm)?.*$/gim, (m, k, v, cm) => { const n = num(v); given[/waist/i.test(k) ? 'stringWaist' : 'stringHip'] = cm || n > 70 ? q(n / 2.54) : n; str.push(k); return ''; });
-    const r = readMessage(t, S.colours), d = r.data, line = l => (t.match(new RegExp('^\\W*' + l + '[^\\S\\n]*[:=][^\\S\\n]*(.+)$', 'im')) || [])[1];
-    const flat = d.hip || d.thigh, loose = t.replace(/\b[a-z]+'[a-z]+\b/gi, ' ');
-    if (!flat && d.waist) { if (!d.usual) d.usual = d.waist; delete d.waist; } // "waist 36" on its own is the number on their trousers
-    if (!/^\W*colou?rs?\b.*[:=]/im.test(t) && step !== 'colour') delete d.items;
-    if (step === 'colour' && !d.items) {
-      const m = [...loose.matchAll(/(?:^|[\s,&(])(\d{1,2})(?=$|[\s,.&)])/g)].map(x => +x[1]).filter(n => n >= 1 && n <= S.colours.length);
-      if (m.length) d.items = [...new Set(m)].map(n => ({ colour: S.colours[n - 1], qty: 1 }));
-    }
-    if (step === 'size' || (step === 'colour' && d.items)) {
-      const high = line('height') || (loose.match(/\b[4-7]\s*(?:'|ft|feet|foot)\s*(?:and\s*)?\d{0,2}"?|\b1[4-9]\d\s*cm\b|\b1\.\d{1,2}\s*m\b|\b[4-7]\.\d{1,2}\b/i) || [])[0];
-      if (high && heightIn(high)) d.height = high.trim().replace(/"$/, '');
-      const rest = high ? loose.replace(high, ' ') : loose, WORD = { small: 'S', medium: 'M', large: 'L', 'extra large': 'XL', '2xl': 'XXL' };
-      const l = rest.match(/\b(extra large|xxl|2xl|xl|small|medium|large)\b/i) || rest.match(step === 'size' ? /\b([sml])\b/i : /\b([SML])\b/);
-      if (l && !flat && !given.stringWaist) d.letter = WORD[l[1].toLowerCase()] || l[1].toUpperCase();
-      if (!d.usual && !flat) { const n = [...rest.matchAll(/\b(\d{2}(?:\.5)?)\b/g)].map(x => +x[1]).find(x => x >= 26 && x <= 50); if (n) d.usual = n; }
-      if (/\bcustom\b/i.test(rest)) d.custom = true;
-    } else { delete d.height; if (!flat) delete d.usual; }
-    if (flat) d.sizeBy = 'pair'; else if (given.stringWaist || given.stringHip) d.sizeBy = 'body'; else if (d.letter) d.sizeBy = 'chart';
-    Object.assign(d, given);
-    const ph = line('(?:phone|whatsapp|mobile)(?: number)?') || d.phone; if (ph && phoneIntl(ph)) d.phone = ph.trim(); else delete d.phone;
-    const ad = line('(?:full |delivery )?address[^:=\\n]*'); if (ad) d.address = ad.trim();
-    if (step === 'place' && !d.state && !line('state')) { const st = readState(t); if (st) d.state = st; }
-    const SAY = { name: 'name', items: 'colour', letter: 'size', usual: 'waist number', height: 'height', waist: 'waist', hip: 'hip', thigh: 'thigh', length: 'inside leg', stringWaist: 'string waist', stringHip: 'string hips', phone: 'phone', state: 'state', city: 'city', address: 'address', custom: 'custom size' };
-    return { step, data: d, found: r.found, got: Object.keys(SAY).filter(k => d[k]).map(k => SAY[k]) };
-  }
   // One TikTok name per line.
   const readHandles = text => [...new Set(text.split(/[\n,]+/).map(l => l.trim()).filter(l => l && !/\s/.test(l)).map(cleanHandle).filter(h => /^[\w.]{2,30}$/.test(h) && !/^(trousers?|2027|reply)$/i.test(h)))]; // a copied comment also brings its word along
 
@@ -299,6 +246,32 @@
     return { n, price, fee, goods, total, dueNow, balance: total == null ? null : total - dueNow };
   }
   const paidTotal = o => (o.payments || []).reduce((a, p) => a + (+p.amount || 0), 0);
+  // Sales worked out from the saved orders. An order is a sale from the payment that covers what its invoice asks for first.
+  // Refunded orders are left out. Money goes to the trousers first, then to delivery, so part payments split cleanly.
+  function stats(orders, from) {
+    const out = { orders: 0, pairs: 0, goods: 0, fees: 0, extra: 0, refunds: 0, refunded: 0, kept: 0, unpaid: 0, waiting: 0, balance: 0 }, by = { colours: {}, sizes: {}, states: {} }, add = (m, k, n) => { m[k || 'Not given'] = (m[k || 'Not given'] || 0) + n; }, inside = at => !from || new Date(at) >= new Date(from);
+    for (const o of orders) {
+      const v = o.inv; if (o.practice || !v || !v.total) continue;
+      const paid = paidTotal(o), due = v.dueNow == null ? v.total : v.dueNow, items = v.items || [], pays = (o.payments || []).filter(p => +p.amount).slice().sort((a, b) => new Date(a.at) - new Date(b.at));
+      if (o.stage === 'unpaid') { out.unpaid++; out.waiting += Math.max(0, due - paid); continue; }
+      if (o.stage === 'refund' || (o.stage === 'closed' && o.refund)) { if (inside(o.stageAt)) { out.refunds++; out.refunded += +o.refund || 0; out.kept += Math.max(0, paid - (+o.refund || 0)); } continue; }
+      if (['waitlist', 'sizing', 'sized'].includes(o.stage) || !paid || paid < due) continue;
+      const goods = v.total - (+v.fee || 0); let sum = 0, sold = null;
+      for (const p of pays) {
+        const a = sum; sum += +p.amount; if (!sold && sum >= due) sold = p.at;
+        if (!inside(p.at)) continue;
+        const part = (lo, hi) => Math.max(0, Math.min(sum, hi) - Math.max(a, lo));
+        out.goods += part(0, goods); out.fees += part(goods, v.total); out.extra += part(v.total, Infinity);
+      }
+      if (o.stage !== 'closed') out.balance += Math.max(0, v.total - paid);
+      if (!inside(sold)) continue;
+      const n = items.reduce((x, i) => x + (+i.qty || 0), 0); out.orders++; out.pairs += n;
+      items.forEach(i => add(by.colours, i.colour, +i.qty || 0)); add(by.sizes, v.letter || (sizeBy(o) === 'chart' ? o.letter : 'Custom'), n); add(by.states, o.state, n);
+    }
+    out.money = out.goods + out.fees + out.extra;
+    for (const k in by) out[k] = Object.entries(by[k]).filter(r => r[1]).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+    return out;
+  }
   // What still has to be filled in before an invoice can be made.
   function invoiceNeeds(o, S) {
     const s = sums(o, S), out = [];
@@ -501,6 +474,6 @@ Inside leg:`;
       default: return [0, 'Closed'];
     }
   }
-  const api = { STATES, ROUTES, GIG, FEZ, place, route, howText, STAGES, SIDE, ALL, stageName, CHART, DEFAULTS, PRACTICE, withDefaults, settingsFor, num, inch, money, phoneIntl, cleanHandle, first, label, pairs, itemText, sizing, sizeBy, BY, LETTERS, letterChart, heightIn, legFromHeight, fromPhotos, SHEETS, readReply, stepOf, needStep, stageFor, productName, feeRange, colourList, sizeList, EASE, WHERE, measureProblems, isSized, missingSize, readMessage, readHandles, sums, paidTotal, invoiceNeeds, makeInvoice, invoiceChanged, nextInvoiceNo, invoiceCode, day, longDay, addDays, hoursSince, T, FIXED_KEYS, FLOW, blank, doorTowns, fill, todo, howTo, payText };
+  const api = { STATES, ROUTES, GIG, FEZ, place, route, howText, STAGES, SIDE, ALL, stageName, CHART, DEFAULTS, PRACTICE, withDefaults, settingsFor, num, inch, money, phoneIntl, cleanHandle, first, label, pairs, itemText, sizing, sizeBy, BY, LETTERS, letterChart, heightIn, legFromHeight, fromPhotos, SHEETS, stepOf, needStep, productName, feeRange, colourList, sizeList, EASE, WHERE, measureProblems, isSized, missingSize, readHandles, sums, stats, paidTotal, invoiceNeeds, makeInvoice, invoiceChanged, nextInvoiceNo, invoiceCode, day, longDay, addDays, hoursSince, T, FIXED_KEYS, FLOW, blank, doorTowns, fill, todo, howTo, payText };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);

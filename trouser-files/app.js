@@ -14,7 +14,7 @@ const fmtInput = d => { const x = new Date(d); return new Date(x - x.getTimezone
 const fromInput = v => { const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d, 12).toISOString(); };
 
 let db = null, downloads = null, raw = {}, haveSettings = false, haveOrders = false, canSave = false;
-let orders = [], openId = null, filter = 'all', query = '', fieldSig = '', pasteText = {}, drafts = {};
+let orders = [], openId = null, filter = 'all', query = '', fieldSig = '', drafts = {};
 const S = () => C.withDefaults(raw), SF = o => C.settingsFor(raw, o), get = id => orders.find(o => o.id === id);
 
 let toastT; const toast = t => { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove('on'), 3200); };
@@ -62,7 +62,7 @@ function create(o) {
 async function saveSettings(patch) { raw = merge(raw, patch); await write('settings/main', 'set', raw); }
 
 /* ---------- navigation ---------- */
-let lastTab = ''; const TABS = ['orders', 'messages', 'sizes', 'delivery', 'guide', 'setup'];
+let lastTab = ''; const TABS = ['orders', 'sales', 'messages', 'sizes', 'delivery', 'guide', 'setup'];
 const go = id => { location.hash = id; };
 function route() {
   const x = location.hash.slice(1); const tab = TABS.includes(x) ? x : 'orders';
@@ -104,7 +104,11 @@ function practice() {
   const old = orders.find(o => o.practice); if (old) { orders = orders.filter(o => o !== old); write('orders/' + old.id, 'delete'); }
   go('o-' + create({ practice: true, handle: 'practice.buyer', history: [{ at: now(), text: 'Practice order started. Every detail is made up.' }] }));
 }
-const SAMPLE = { colour: '1 and 5', size: "L, 36, 5'10", body: "Height: 5'10\nString waist: 36.5\nString hips: 41\nUsual size: 34", place: 'Name: Tobi Sample\nPhone: 0800 000 0000\nState: Lagos\nCity: Yaba\nAddress and a landmark: 1 Sample Street, near the market' };
+const SAMPLE = {
+  colour: { items: [{ colour: 'Black', qty: 1 }] }, chart: { sizeBy: 'chart', letter: 'L', usual: 36, height: "5'10" },
+  body: { sizeBy: 'body', height: "5'10", usual: 34, stringWaist: 36.5, stringHip: 41 }, pair: { sizeBy: 'pair', waist: 17.5, hip: 21.5, thigh: 13.75, length: 31, usual: 34 },
+  place: { name: 'Tobi Sample', phone: '0800 000 0000', state: 'Lagos', city: 'Yaba', address: '1 Sample Street, near the market' },
+};
 
 /* ---------- messages ---------- */
 async function copy(text, ok) { try { await navigator.clipboard.writeText(text); toast(ok || 'Copied'); return true; } catch { toast('Copying was blocked. Press and hold the text instead.'); return false; } }
@@ -132,27 +136,27 @@ function ask(title, body, ...acts) { dlg.replaceChildren(h('h2', {}, title), ...
 const field = (label, el) => h('label', {}, label, el);
 
 $('#add').addEventListener('click', () => {
-  const ta = h('textarea', { id: 'addtext', rows: 7, placeholder: '@first.buyer\n@second.buyer' });
-  ask('Add buyers', [h('p', {}, 'Paste TikTok names, one per line. You can also paste a reply that has their name in it.'), ta], btn('Add', () => {
-    const text = ta.value.trim(); if (!text) return;
-    const m = C.readMessage(text, S().colours).data, ph = C.phoneIntl(m.phone);
-    if (m.name || m.handle || ph) {
-      const hit = live().find(o => !['done', 'closed'].includes(o.stage) && ((m.handle && o.handle && o.handle.toLowerCase() === m.handle.toLowerCase()) || (ph && C.phoneIntl(o.phone) === ph)));
-      const id = hit ? hit.id : create(Object.assign({}, m.handle && { handle: m.handle })); if (takeReply(id, text) && C.stageFor(get(id)) !== get(id).stage) save(id, { stage: C.stageFor(get(id)) }); closeDlg(); toast(hit ? 'Added to ' + C.label(hit) : 'Added'); go('o-' + id); return;
+  const inp = (id, p) => h('input', Object.assign({ id }, p)), tt = inp('add-handle', { placeholder: '@first.buyer' }), nm = inp('add-name'), ph = inp('add-phone', { type: 'tel' });
+  const many = h('textarea', { id: 'addtext', rows: 5, placeholder: '@first.buyer\n@second.buyer' });
+  ask('Add a buyer', [h('p', {}, 'Fill in what you have. One of these is enough to start.'),
+    h('div', { className: 'grid' }, h('div', { className: 'full' }, field('TikTok name', tt)), h('div', { className: 'full' }, field('Name', nm)), h('div', { className: 'full' }, field('WhatsApp number', ph))),
+    h('details', { style: 'margin-top:14px' }, h('summary', {}, 'Add several TikTok names at once'), field('One name on each line', many))], btn('Add', () => {
+    const list = many.value.trim(), handle = C.cleanHandle(tt.value), name = nm.value.trim(), phone = ph.value.trim(), num = C.phoneIntl(phone);
+    if (phone && !num) { toast('Check the WhatsApp number.'); ph.focus(); return; }
+    if (!handle && !name && !phone && !list) { toast('Add a TikTok name, a name or a number.'); tt.focus(); return; }
+    const names = C.readHandles(list), has = n => orders.some(o => (o.handle || '').toLowerCase() === n.toLowerCase());
+    if (list && !names.length) { toast("I couldn't find a TikTok name in that list. Put one on each line."); return; }
+    let id = null, hit = null;
+    if (handle || name || phone) {
+      hit = live().find(o => !['done', 'closed'].includes(o.stage) && ((handle && (o.handle || '').toLowerCase() === handle.toLowerCase()) || (num && C.phoneIntl(o.phone) === num)));
+      const d = {}; for (const [k, v] of [['handle', handle], ['name', name], ['phone', phone]]) if (v && !(hit && hit[k])) d[k] = v;
+      if (hit) { id = hit.id; fieldSig = ''; if (Object.keys(d).length) save(id, d); } else id = create(d);
     }
-    const names = C.readHandles(text), fresh = names.filter(n => !orders.some(o => (o.handle || '').toLowerCase() === n.toLowerCase()));
-    if (!names.length) { toast("I couldn't find a TikTok name in that. Put one on each line."); return; }
-    fresh.forEach(n => create({ handle: n })); closeDlg(); render(); toast(fresh.length + ' added' + (names.length > fresh.length ? ', ' + (names.length - fresh.length) + ' already there' : ''));
+    const fresh = names.filter(n => !has(n)); fresh.forEach(n => create({ handle: n })); closeDlg();
+    if (id) { toast(hit ? 'Already here: ' + C.label(get(id)) : 'Added'); go('o-' + id); if (openId === id) render(); return; }
+    render(); toast(fresh.length + ' added' + (names.length > fresh.length ? ', ' + (names.length - fresh.length) + ' already there' : ''));
   }, 'main'));
 });
-// Reads what the buyer sent into the details and keeps their words. The order stays on its step until Next is pressed.
-function takeReply(id, text) {
-  const o = get(id), s = SF(o), r = C.readReply(text, o, s); if (!r.got.length) return null;
-  const d = r.data; if (d.consent) d.consentAt = now(); if (d.phone && !o.phone) d.consentAt = d.consentAt || now();
-  d.replies = (o.replies || []).concat({ at: now(), step: r.step, text: text.trim().slice(0, 1500) }).slice(-20);
-  if ((d.state && d.state !== o.state) || (d.city && d.city !== o.city)) { d.door = ''; d.centre = ''; }
-  fieldSig = ''; save(id, d, 'Read from their reply: ' + r.got.join(', ')); return r.got;
-}
 function makeInvoice(o) {
   const s = SF(o), n = C.nextInvoiceNo(orders, S()), no = o.practice ? 'PRACTICE-1' : C.invoiceCode(n, s); if (!o.practice) saveSettings({ lastInvoice: n });
   fieldSig = ''; save(o.id, { stage: 'unpaid', released: null, inv: C.makeInvoice(o, s, no, now()), payments: [], sent: { invoice: null, remind: null } }, 'Invoice ' + no + ' made');
@@ -266,7 +270,7 @@ function renderNext(o) {
       if (step === 'place' && s.selling && o.released && sent.release) ask = 'place';
       M({ colour: 'Ask for their colour', size: 'Ask for their size', shots: 'Ask for photos and string measurements', pair: 'Ask them to measure a pair that fits', onlist: 'Tell them you have their size', release: 'Tell them the pre-order is cancelled', place: 'Send the price and ask where it goes' }[ask], ask,
         ask === 'size' && chartButtons(), quiet(ask) && h('div', { style: 'margin-top:12px' }, h('p', {}, 'No reply for two days. Ask once more:'), msgBlock(o, 'askagain')));
-      P({ colour: 'Add their colour', size: 'Add their size', place: 'Add where it goes' }[step], replyBox(o), h('p', { className: 'or' }, step === 'colour' ? 'Or tap it in' : 'Or type it in'), h('div', { id: 'stepfields' }));
+      P({ colour: 'Fill in their colour', size: 'Fill in their size', place: 'Fill in where it goes' }[step], h('div', { id: 'stepfields' }), o.practice && h('div', { className: 'acts' }, btn('Fill in sample details', () => { fieldSig = ''; save(o.id, Object.assign({}, SAMPLE[step === 'size' ? by : step]), null, { all: true }); })));
       if (step === 'colour') { if (o.handle) more.push(msgBlock(o, 'comment', true)); }
       else {
         go.push(btn('Back to the ' + (step === 'size' ? 'colour' : 'size'), to(o, step === 'size' ? 'waitlist' : 'sizing', 'Back to the ' + (step === 'size' ? 'colour' : 'size'))));
@@ -308,10 +312,11 @@ function renderNext(o) {
 // What's still missing on this step, and the words on its Next button. Updated as details are typed.
 function stepNeeds(o) {
   const s = SF(o), step = C.stepOf(o), size = C.missingSize(o).filter(x => x !== 'colour'), bad = C.measureProblems(o, s.chart);
-  if (step === 'colour') return { need: C.pairs(o) ? [] : ['a colour'], label: 'Next: their size' };
-  if (step === 'size') return { need: size, bad: size.length ? [] : bad, label: 'Next: their location', to: { size: C.sizeBy(o) === 'body' ? 'by' : 'letter', height: 'height', waist: 'waist', hip: 'hip', thigh: 'thigh', 'inside leg': 'length', 'string waist': 'stringWaist', hips: 'stringHip' }[size[0]] };
+  if (step === 'colour') return { need: C.pairs(o) ? [] : ['a colour'], label: 'Next: their size', to: 'col-0' };
+  const at = { size: 'size-0', height: 'height', waist: 'waist', hip: 'hip', thigh: 'thigh', 'inside leg': 'length', 'string waist': 'stringWaist', hips: 'stringHip' }[size[0]];
+  if (step === 'size') return { need: size, bad: size.length ? [] : bad, label: 'Next: their location', to: at };
   const need = [!C.pairs(o) && 'a colour', ...size, !o.name && 'their name', !o.state && 'their state', !o.city && 'their city'].filter(Boolean), setup = [s.price == null && 'your price', !s.makeDays && 'days to make a pair', !(s.account.number && s.account.bank) && !s.payLink && 'your bank account number'].filter(Boolean);
-  return { need, bad, setup, closed: !s.selling, label: 'Next: make the invoice', unsent: s.selling && !((o.sent || {}).place || (o.sent || {}).open), to: !o.name ? 'name' : !o.state ? 'state' : 'city' };
+  return { need, bad, setup, closed: !s.selling, label: 'Next: make the invoice', unsent: s.selling && !((o.sent || {}).place || (o.sent || {}).open), to: !C.pairs(o) ? 'col-0' : size.length ? at : !o.name ? 'name' : !o.state ? 'state' : 'city' };
 }
 function renderNeed(o) {
   const box = $('#need'), b = $('#next-btn'); if (!box) return; if (!['waitlist', 'sizing', 'sized'].includes(o.stage)) { box.replaceChildren(); return; }
@@ -328,24 +333,13 @@ function renderNeed(o) {
 // Next never sits there greyed out: if something is missing, it says what and goes to that field.
 function goNext(id) {
   const o = get(id), n = stepNeeds(o);
-  if (n.need.length) { toast('Still needed: ' + n.need.join(', ')); const e = (n.to && $('#f-' + n.to)) || $('#paste'); if (n.need[0] === 'a colour' && C.stepOf(o) !== 'colour') return; if (e) { e.focus(); e.scrollIntoView({ block: 'center' }); } return; }
+  if (n.need.length) { toast('Still needed: ' + n.need.join(', ')); showField(n.to); return; }
   if (n.closed) { toast('Open pre-orders in Setup first'); return; } if (n.setup && n.setup.length) { toast('Add ' + n.setup.join(', ') + ' in Setup first'); return; }
   const step = C.stepOf(o); if (step === 'place') { makeInvoice(o); toast('Invoice made. Send it next.'); return; }
   to(o, step === 'colour' ? 'sizing' : 'sized', step === 'colour' ? 'On to the size' : 'On to the location', { sent: { askagain: null } })();
 }
 // Opens All details at one field.
-function showField(k) { const e = $('#f-' + k); if (!e) return; const d = e.closest('details'); if (d) d.open = true; e.focus(); e.scrollIntoView({ block: 'center' }); }
-// Where their answer goes in. Reading it fills in the details under it.
-function replyBox(o) {
-  const step = C.stepOf(o), what = { colour: 'colour', size: 'size', place: 'location' }[step], read = (o.replies || []).filter(r => r.step === step).length;
-  const ta = h('textarea', { id: 'paste', rows: step === 'place' ? 5 : 2, value: pasteText[o.id] || '', placeholder: 'Paste their reply here', oninput: () => { pasteText[o.id] = ta.value; } });
-  return h('div', {}, h('label', {}, 'Paste their reply', ta), h('div', { className: 'acts' },
-    btn('Read it', () => {
-      const got = takeReply(o.id, ta.value); if (!got) { toast("I couldn't find a " + what + ' in that. Fill it in below.'); return; }
-      delete pasteText[o.id]; ta.value = ''; toast('Filled in: ' + got.join(', ')); render({ all: true });
-    }),
-    o.practice && btn('Use a sample reply', () => { ta.value = pasteText[o.id] = SAMPLE[step === 'size' && (o.custom || C.sizeBy(o) === 'body') ? 'body' : step]; })));
-}
+function showField(k) { const e = $('#f-' + k); if (!e) return; const d = e.closest('details'); if (d) d.open = true; e.focus({ focusVisible: true }); e.scrollIntoView({ block: 'center' }); }
 // Opens the photo tool in the dialog. With an order it keeps the numbers; without one it only shows them.
 function openPhotos(o) {
   const d = $('#dlg'); let box;
@@ -378,22 +372,27 @@ function renderFields(o, group) {
   const s = SF(o);
   const put = (k, v) => {
     const p = { [k]: v }; if (k === 'state' || k === 'city') { p.door = ''; p.centre = ''; }
-    save(o.id, p, null, { keepFields: k !== 'sizeBy', all: k === 'sizeBy' }); fieldSig = k === 'sizeBy' ? '' : sig(get(o.id));
+    save(o.id, p, null, { keepFields: true }); fieldSig = sig(get(o.id));
   };
   const inp = (label, k, opt = {}) => { const e = h(opt.area ? 'textarea' : 'input', Object.assign({ id: 'f-' + k, value: o[k] == null ? '' : o[k], rows: opt.area, onchange: () => put(k, opt.num ? C.num(e.value) : k === 'handle' ? C.cleanHandle(e.value) : e.value.trim()) }, opt.p)); return h('div', { className: opt.full ? 'full' : '' }, field(label, e)); };
   const dec = { inputMode: 'decimal' }, cols = [...new Set(s.colours.concat((o.items || []).map(i => i.colour)))];
-  const qty = cols.map(c => { const n = () => ((get(o.id).items || []).find(i => i.colour === c) || { qty: 0 }).qty, out = h('output', {}, n());
-    const set = d => { const v = Math.max(0, Math.min(9, n() + d)); put('items', (get(o.id).items || []).filter(i => i.colour !== c).concat(v ? [{ colour: c, qty: v }] : []).sort((a, b) => cols.indexOf(a.colour) - cols.indexOf(b.colour))); out.textContent = v; };
-    return h('div', {}, c, h('span', {}, btn('−', () => set(-1), '', { 'aria-label': 'One less ' + c }), out, btn('+', () => set(1), '', { 'aria-label': 'One more ' + c }))); });
+  // Colours carry the same numbers as the message, because buyers answer with a number.
+  const many = h('div', { className: 'qty' }), have = c => ((get(o.id).items || []).find(i => i.colour === c) || { qty: 0 }).qty;
+  const setQty = (c, v) => { put('items', (get(o.id).items || []).filter(i => i.colour !== c).concat(v ? [{ colour: c, qty: v }] : []).sort((a, b) => cols.indexOf(a.colour) - cols.indexOf(b.colour))); };
+  const pairsOf = () => many.replaceChildren(...cols.filter(have).map(c => { const out = h('output', {}, have(c)), step = d => { const v = Math.max(1, Math.min(9, have(c) + d)); if (v !== have(c)) { setQty(c, v); out.textContent = v; } };
+    return h('div', {}, 'Pairs in ' + c, h('span', {}, btn('−', () => step(-1), '', { 'aria-label': 'One less ' + c }), out, btn('+', () => step(1), '', { 'aria-label': 'One more ' + c }))); }));
+  const picks = cols.map((c, i) => { const n = s.colours.indexOf(c) + 1, e = h('input', { type: 'checkbox', id: 'f-col-' + i, checked: !!have(c), onchange: () => { setQty(c, e.checked ? 1 : 0); pairsOf(); } }); return h('label', { className: 'pick' }, e, (n ? n + '. ' : '') + c); });
   const fit = h('select', { id: 'f-fit', onchange: () => put('fit', fit.value) }, ['Relaxed', 'Closer'].map(f => h('option', { selected: (o.fit || 'Relaxed') === f }, f)));
   const state = stateSelect(o, 'f-state', () => put('state', state.value));
-  const by = h('select', { id: 'f-by', onchange: () => put('sizeBy', by.value) }, Object.keys(C.BY).map(k => h('option', { value: k, selected: (C.sizeBy(o) || (o.custom ? 'body' : 'chart')) === k }, C.BY[k])));
-  const letter = h('select', { id: 'f-letter', onchange: () => { if (!C.sizeBy(get(o.id))) save(o.id, { sizeBy: 'chart' }, null, { keepFields: true }); put('letter', letter.value); } }, h('option', { value: '' }, 'Choose'), C.LETTERS.filter(l => s.chart.some(r => r.letter === l)).map(l => h('option', { selected: o.letter === l }, l)));
+  const kind = C.sizeBy(o) || (o.custom ? 'body' : 'chart'), rad = [];
+  const size = (text, k, l) => { const e = h('input', { type: 'radio', name: 'size-' + o.id, id: 'f-size-' + rad.length, checked: l ? kind === 'chart' && o.letter === l : kind === k, onchange: () => {
+    const same = kind === k; if (!same) fieldSig = ''; save(o.id, Object.assign({ sizeBy: k, custom: k === 'body' }, l && { letter: l }), null, same ? { keepFields: true } : { all: true }); if (same) fieldSig = sig(get(o.id)); } }); rad.push(h('label', { className: 'pick' }, e, text)); };
+  C.LETTERS.filter(l => s.chart.some(r => r.letter === l)).forEach(l => size(l, 'chart', l)); size('Custom: photos and string', 'body'); size('Custom: a pair that fits', 'pair');
   const con = h('input', { type: 'checkbox', id: 'f-consent', checked: !!o.consent, onchange: () => put('consent', con.checked) });
-  const kind = C.sizeBy(o) || (o.custom ? 'body' : 'chart'), G = {
-    colour: () => [h('div', { className: 'qty' }, qty)],
-    size: () => [h('div', { className: 'grid' }, h('div', { className: 'full' }, field('How they give their size', by)), ...({
-      chart: [h('div', {}, field('Letter', letter)), inp('Waist number', 'usual', { num: 1, p: dec }), inp('Height', 'height', { p: { placeholder: "5'10 or 178 cm" } }), inp('Inside leg, if you know it', 'length', { num: 1, p: dec })],
+  const G = {
+    colour: () => { pairsOf(); return [h('fieldset', { className: 'picks' }, h('legend', {}, 'Colour'), picks), many]; },
+    size: () => [h('fieldset', { className: 'picks' }, h('legend', {}, 'Size'), rad), h('div', { className: 'grid' }, ...({
+      chart: [inp('Waist number on their trousers', 'usual', { num: 1, p: dec }), inp('Height', 'height', { p: { placeholder: "5'10 or 178 cm" } }), inp('Inside leg, if you know it', 'length', { num: 1, p: dec })],
       body: [inp('Height', 'height', { p: { placeholder: "5'10 or 178 cm" } }), inp('Waist number they wear', 'usual', { num: 1, p: dec }), inp('String waist, inches', 'stringWaist', { num: 1, p: dec }), inp('String hips, inches', 'stringHip', { num: 1, p: dec }), photoBox(o), inp('Photo waist', 'photoWaist', { num: 1, p: dec }), inp('Photo hips', 'photoHip', { num: 1, p: dec })],
       pair: [inp('Waist, flat', 'waist', { num: 1, p: dec }), inp('Hip, flat', 'hip', { num: 1, p: dec }), inp('Thigh, flat', 'thigh', { num: 1, p: dec }), inp('Inside leg', 'length', { num: 1, p: dec }), inp('Usual size', 'usual', { num: 1, p: dec }), h('div', {}, field('Fit', fit))],
     }[kind])), h('div', { id: 'sizebox' }), h('div', { id: 'photosleft' })],
@@ -432,6 +431,7 @@ function renderDetail(opt = {}) {
   if (!opt.keepFields && fieldSig !== sig(o) && !busy(F) && !busy(stepBox)) {
     stepBox.replaceChildren(...(step ? renderFields(o, step) : []));
     F.replaceChildren(...[['colour', 'Colour'], ['size', 'Size'], ['place', 'Buyer and delivery'], ['extra', 'Other']].filter(([k]) => k !== step).map(([k, n]) => h('div', { className: 'group' }, h('h4', {}, n), renderFields(o, k))));
+    if (focus.id && !focus.isConnected && F.querySelector('#' + focus.id)) F.querySelector('#' + focus.id).focus({ preventScroll: true });
     fieldSig = sig(o);
   }
   if (!busy(N)) {
@@ -449,7 +449,7 @@ function renderDetail(opt = {}) {
   const tr = $('#d-trouble'), was = [...tr.querySelectorAll('details')].map(d => d.open); tr.replaceChildren(renderTrouble(o)); tr.querySelectorAll('details').forEach((d, i) => { d.open = !!was[i]; });
 }
 let stepBox = null;
-function draw(opt) { $('#brand').textContent = haveSettings ? S().brand + ' orders' : 'Order book'; renderList(); renderDetail(opt); }
+function draw(opt) { if (!$('#view-sales').hidden) tools.sales(); $('#brand').textContent = haveSettings ? S().brand + ' orders' : 'Order book'; renderList(); renderDetail(opt); }
 $('#search').addEventListener('input', e => { query = e.target.value; renderList(); });
 
 /* ---------- setup ---------- */
@@ -502,7 +502,29 @@ async function exportCsv() {
 /* ---------- messages, sizes and delivery, without opening an order ---------- */
 const sizeIn = { cm: false }, dest = { state: '', city: '' };
 const copyBox = text => h('div', { className: 'copy' }, h('pre', {}, text), btn('Copy', () => copy(text)));
+let range = 'month';
+const RANGES = { week: 'This week', month: 'This month', all: 'All time' };
+const since = k => { const d = new Date(); d.setHours(0, 0, 0, 0); if (k === 'week') d.setDate(d.getDate() - (d.getDay() + 6) % 7); else if (k === 'month') d.setDate(1); else return null; return d; };
+const many1 = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+// Bars with their name and number beside them, so nothing depends on colour or on hovering.
+const bars = (rows, unit, onclick) => { const top = Math.max(...rows.map(r => r[1])); return h('table', { className: 'bars' }, h('tbody', {}, rows.map(([n, v, k]) => h('tr', {}, h('th', { scope: 'row' }, onclick ? btn(n, () => onclick(k), 'link') : n), h('td', { className: 'track', 'aria-hidden': 'true' }, h('i', { style: 'width:' + Math.max(2, v / top * 100) + '%' })), h('td', { className: 'v' }, unit ? many1(v, unit) : v))))); };
 const tools = {
+  sales() {
+    const v = $('#view-sales'), from = since(range), x = C.stats(live(), from), none = !x.orders, when = { week: ' this week', month: ' this month', all: ' yet' }[range], keep = document.activeElement;
+    const tile = (n, val, more, cls) => h('div', { className: cls || '' }, h('dt', {}, n), h('dd', {}, val, more && h('small', {}, more)));
+    const pick = h('div', { className: 'stages', role: 'group', 'aria-label': 'Show sales for' }, Object.keys(RANGES).map(k => btn(RANGES[k], () => { range = k; tools.sales(); }, '', { id: 'r-' + k, 'aria-pressed': String(range === k) })));
+    const body = !haveOrders ? [h('p', { className: 'empty' }, 'Opening your orders…')] : !live().length ? [h('p', { className: 'empty' }, 'No orders yet, so there\u2019s nothing to count. A sale shows here once you record its payment. Practice orders are never counted.')] : [
+      pick,
+      h('p', { className: 'small' }, (from ? 'From ' + C.day(from) + '. ' : '') + 'A sale counts from the payment date you record.'),
+      none && !x.money ? h('p', { className: 'nosales' }, 'No sales' + when + '.') : h('dl', { className: 'tiles' }, tile('Trouser money', C.money(x.goods), null, 'big'), tile('Pairs sold', x.pairs, 'in ' + many1(x.orders, 'order')), tile('Delivery fees', C.money(x.fees), 'kept apart from trouser money')),
+      x.extra ? h('p', { className: 'small' }, C.money(x.extra) + ' more was paid than the invoices asked for. It isn\u2019t in the totals above.') : null,
+      x.refunds ? h('p', { className: 'small' }, 'Left out: ' + many1(x.refunds, 'refunded order') + ', ' + C.money(x.refunded) + ' given back' + (x.kept ? ' and ' + C.money(x.kept) + ' kept' : '') + '.') : null,
+      none ? null : h('div', { className: 'best' }, [['Pairs by colour', x.colours], ['Pairs by size', x.sizes], ['Pairs by state', x.states]].map(([n, m]) => h('section', {}, h('h3', {}, n), bars(m.slice(0, 6), 'pair'), m.length > 6 ? h('p', { className: 'small' }, 'And ' + (m.length - 6) + ' more with ' + many1(m.slice(6).reduce((a, r) => a + r[1], 0), 'pair') + '.') : null))),
+      h('h2', {}, 'Right now'),
+      h('dl', { className: 'tiles' }, tile('Waiting for payment', C.money(x.waiting), many1(x.unpaid, 'invoice') + ' not paid yet'), x.balance ? tile('Balances to collect', C.money(x.balance), 'on orders already sold') : null),
+      h('div', { className: 'best one' }, h('section', {}, h('h3', {}, 'Orders at each stage'), bars(C.ALL.map(s => [s.name, live().filter(o => o.stage === s.k).length, s.k]).filter(r => r[1]), '', k => { filter = k; go('orders'); })))];
+    v.replaceChildren(h('h2', {}, 'Sales'), ...body.filter(Boolean)); if (keep && keep.id && !keep.isConnected) { const e = document.getElementById(keep.id); if (e) e.focus({ preventScroll: true }); }
+  },
   messages() {
     const s = S(); let n = 0;
     $('#view-messages').replaceChildren(h('h2', {}, 'What to send, in order'), h('p', {}, 'The words in [brackets] are gaps for you to fill in. To have them filled in for you, copy the message from the buyer’s order.'),
