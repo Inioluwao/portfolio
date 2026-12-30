@@ -153,7 +153,7 @@ const SAMPLE = {
 
 /* ---------- messages ---------- */
 async function copy(text, ok) { try { await navigator.clipboard.writeText(text); toast(ok || 'Copied'); return true; } catch { toast('Copying was blocked. Press and hold the text instead.'); return false; } }
-const markSent = (o, key) => { delete drafts[o.id + key]; save(o.id, Object.assign({ sent: { [key]: now() } }, key === 'tailor' && o.resheet && { resheet: false }), 'Opened or copied: ' + C.T[key].name); };
+const markSent = (o, key) => { delete drafts[o.id + key]; save(o.id, Object.assign({ sent: { [key]: now() } }, key === 'sizea' ? chartWent(o, 'A') : key === 'size' ? chartWent(o, 'B') : null, key === 'tailor' && o.resheet && { resheet: false }), 'Opened or copied: ' + C.T[key].name); };
 function msgBlock(o, key, closed) {
   const s = SF(o), f = C.fill(key, o, s), dk = o.id + key, to = key === 'tailor' ? s.tailorPhone : o.phone, wa = C.phoneIntl(to);
   if (drafts[dk] && drafts[dk].base !== f.text) delete drafts[dk];
@@ -250,8 +250,21 @@ async function savePdf(o, what) {
   catch (e) { console.error(e); if (e && e.code === 'declined') return; toast("The PDF didn't save. Try again."); }
 }
 // Phones, and some computers, can hand the PDF straight to WhatsApp.
-// The size chart as a picture to send or post. It always shows the numbers in Setup.
-async function chartPicture() {
+// The two size charts as pictures. Both always show the numbers in Setup.
+// Chart A: find the number on the trousers you wear and read off the letter.
+async function chartA() {
+  const s = S(), rows = C.numberRows(s), W = 1080, H = 560 + rows.length * 158, c = h('canvas', { width: W, height: H }), g = c.getContext('2d');
+  await document.fonts.load('400 90px Anton').catch(() => {});
+  const red = '#740b19', cream = '#f0e8d5', ink = '#241412', t = (x, X, Y, px, col) => { g.font = '400 ' + px + 'px Anton,"Arial Narrow",sans-serif'; g.fillStyle = col; g.textAlign = 'center'; g.fillText(x, X, Y); };
+  const box = (x, y, w, k, col) => { const e = 24; g.fillStyle = col; g.beginPath(); g.moveTo(x + e, y); g.arcTo(x + w, y, x + w, y + k, e); g.arcTo(x + w, y + k, x, y + k, e); g.arcTo(x, y + k, x, y, e); g.arcTo(x, y, x + w, y, e); g.fill(); };
+  g.fillStyle = cream; g.fillRect(0, 0, W, H); g.fillStyle = red; g.fillRect(0, 0, W, 301); t('What number is on', 540, 127, 82, cream); t('the trousers you wear now?', 540, 231, 82, cream);
+  const cols = Math.max(4, ...rows.map(r => r.numbers.length)), step = 720 / cols, px = Math.min(81, step * .62); // more than four numbers to a letter: closer together and smaller
+  rows.forEach((r, i) => { const y = 330 + i * 158; box(40, y, 1001, 145, '#fbf7ec'); box(40, y, 241, 145, red); t(r.letter, 160, y + 110, 91, cream); r.numbers.forEach((n, k) => t(n, 300 + step * (k + .5), y + 72 + px * .42, px, ink)); });
+  const y = 330 + rows.length * 158; t('Reply with your size, number and height', 540, y + 73, 50, red); t('Like this: ' + C.sizeLike(s), 540, y + 139, 44, ink); t("Not sure? Reply CUSTOM and we'll work it out with you", 540, y + 197, 32, '#6d5750');
+  return new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('no picture')), 'image/png'));
+}
+// Chart B: waist and hips for each letter.
+async function chartB() {
   const s = S(), rows = C.letterChart(s.chart), W = 1080, H = 640 + rows.length * 124, c = h('canvas', { width: W, height: H }), g = c.getContext('2d');
   await Promise.all(['400 90px Anton', '400 34px "Libre Franklin"', '700 48px "Libre Franklin"'].map(f => document.fonts.load(f).catch(() => {})));
   const t = (x, X, Y, f, col, al) => { g.font = f; g.fillStyle = col; g.textAlign = al || 'left'; g.fillText(x, X, Y); }, red = '#740b19', cream = '#f0e8d5', ink = '#241412', L = '"Libre Franklin",sans-serif', A = 'Anton,"Arial Narrow",sans-serif';
@@ -262,10 +275,19 @@ async function chartPicture() {
   const y = 356 + rows.length * 124; ['Waist: the number on trousers that fit you now.', 'Hips: measure around the widest part.', 'Between two sizes? Reply CUSTOM.'].forEach((x, i) => t(x, 72, y + 82 + i * 56, '400 36px ' + L, ink));
   return new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('no picture')), 'image/png'));
 }
-const chartName = () => S().brand + ' size chart.png';
-const chartButtons = () => h('div', { className: 'acts' },
-  canShare && btn('Share the size chart', async () => { try { await navigator.share({ files: [new File([await chartPicture()], chartName(), { type: 'image/png' })] }); } catch (e) { if (e && e.name !== 'AbortError') toast('Sharing didn\u2019t work here. Save the picture instead.'); } }),
-  btn('Save the size chart picture', async () => { try { await downloads.save({ filename: chartName(), data: await chartPicture() }); toast('Saved. Attach it in the chat.'); } catch (e) { console.error(e); if (!e || e.code !== 'declined') toast("The picture didn't save. Try again."); } }));
+const CHARTS = { A: { draw: chartA, file: ' size chart.png', msg: 'sizea', about: 'the number they wear' }, B: { draw: chartB, file: ' size chart, waist and hips.png', msg: 'size', about: 'waist and hips' } };
+const chartFor = o => o.sizeChart || o.chartSent || C.nextChart(orders.filter(x => x !== o));
+// The first chart sent is the one being tested, so it's written once and never changed. Someone ordering again already knows their size and isn't part of the test.
+const chartWent = (o, k) => o.chartSent || o.repeat ? {} : { chartSent: k, chartAt: now(), sizeChart: k };
+const chartButtons = (k, o) => h('div', { className: 'acts' },
+  canShare && btn('Share chart ' + k, async () => { try { await navigator.share({ files: [new File([await CHARTS[k].draw()], S().brand + CHARTS[k].file, { type: 'image/png' })] }); const p = o && chartWent(o, k); if (p && p.chartSent) save(o.id, p, 'Shared size chart ' + k); } catch (e) { if (e && e.name !== 'AbortError') toast('Sharing didn\u2019t work here. Save the picture instead.'); } }),
+  btn('Save chart ' + k + ' as a picture', async () => { try { await downloads.save({ filename: S().brand + CHARTS[k].file, data: await CHARTS[k].draw() }); toast('Saved. Attach it in the chat.'); } catch (e) { console.error(e); if (!e || e.code !== 'declined') toast("The picture didn't save. Try again."); } }));
+// Which chart this buyer gets. It takes turns by itself; picking the other one is always possible.
+function chartPick(o) {
+  const at = chartFor(o), opt = k => h('label', { className: 'pick' }, h('input', { type: 'radio', name: 'chart-' + o.id, id: 'f-chart-' + k, checked: at === k, onchange: () => save(o.id, { sizeChart: k }, null, { all: true }) }), 'Chart ' + k + ': ' + CHARTS[k].about);
+  return h('div', { style: 'margin-bottom:12px' }, h('fieldset', { className: 'picks', style: 'margin-bottom:6px' }, h('legend', {}, 'Size chart'), opt('A'), opt('B')),
+    h('p', { className: 'small', style: 'margin:0' }, o.repeat ? 'They\u2019ve ordered before, so they aren\u2019t part of the chart test.' : o.chartSent ? 'Chart ' + o.chartSent + ' went to them first, so the test counts them under ' + o.chartSent + '.' : o.practice ? 'Practice orders aren\u2019t counted in the chart test.' : 'New buyers get A and B in turn, so you can see which one sells more.'));
+}
 const canShare = (() => { try { return !!navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.pdf', { type: 'application/pdf' })] }); } catch { return false; } })();
 async function sharePdf(o, what) {
   try { const f = new File([await makePdf(o, what)], pdfName(o, what), { type: 'application/pdf' }); await navigator.share({ files: [f] }); }
@@ -310,7 +332,7 @@ let moved = false; // set when the open order changes stage, so the page goes ba
 const to = (o, stage, note, more) => () => { fieldSig = ''; save(o.id, Object.assign({ stage }, more), note); };
 // Every stage has the same shape: numbered parts from top to bottom, then one Next button. Messages for other moments sit under it.
 function renderPeek(o) {
-  const s = SF(o), step = C.stepOf({ stage: peek }), real = C.stageName(o.stage), prev = backFrom({ stage: peek }), was = $('#other'), keys = { colour: ['colour'], size: ['size', 'shots', 'pair', 'waistask'], place: ['place'] }[step];
+  const s = SF(o), step = C.stepOf({ stage: peek }), real = C.stageName(o.stage), prev = backFrom({ stage: peek }), was = $('#other'), keys = { colour: ['colour'], size: ['sizea', 'size', 'shots', 'pair', 'waistask'], place: ['place'] }[step];
   return h('section', { className: 'next' }, h('h3', {}, { colour: 'Change their colour', size: 'Change their size', place: 'Change their location' }[step]), h('p', { className: 'now' }, 'You\u2019ve gone back. The order itself is still at \u201c' + real + '\u201d.'),
     h('div', { className: 'peek' }, h('div', { id: 'stepfields' })), h('div', { id: 'need' }),
     h('div', { className: 'acts go' }, h('button', { type: 'button', className: 'main', id: 'next-btn', onclick: () => { const n = stepNeeds(viewOf(get(o.id))); if (n.need.length) { toast('Still needed: ' + n.need.join(', ')); showField(n.to); return; } goTo(o.id, get(o.id).stage); } }, lab('Done, back to \u201c' + real + '\u201d')), prev && btn(backLabel(prev), () => goTo(o.id, prev))),
@@ -329,15 +351,16 @@ function renderNext(o) {
   switch (o.stage) {
     case 'waitlist': case 'sizing': case 'sized': {
       const step = C.stepOf(o), by = C.sizeBy(o) || (o.custom ? 'body' : 'chart'), quiet = k => sent[k] && C.hoursSince(sent[k]) > 48 && !sent.askagain && C.needStep(o) === step;
-      let ask = step === 'colour' ? 'colour' : step === 'size' ? { chart: 'size', body: 'shots', pair: 'pair' }[by] : !s.selling ? 'onlist' : o.released ? 'release' : 'place';
+      let ask = step === 'colour' ? 'colour' : step === 'size' ? { chart: CHARTS[chartFor(o)].msg, body: 'shots', pair: 'pair' }[by] : !s.selling ? 'onlist' : o.released ? 'release' : 'place';
       if (step === 'place' && s.selling && o.released && sent.release) ask = 'place';
-      M({ colour: 'Ask for their colour', size: 'Ask for their size', shots: 'Ask for photos and string measurements', pair: 'Ask them to measure a pair that fits', onlist: 'Tell them you have their size', release: 'Tell them the pre-order is cancelled', place: 'Send the price and ask where it goes' }[ask], ask,
-        ask === 'size' && chartButtons(), quiet(ask) && h('div', { style: 'margin-top:12px' }, h('p', {}, 'No reply for two days. Ask once more:'), msgBlock(o, 'askagain')));
+      M({ colour: 'Ask for their colour', sizea: 'Ask for their size', size: 'Ask for their size', shots: 'Ask for photos and string measurements', pair: 'Ask them to measure a pair that fits', onlist: 'Tell them you have their size', release: 'Tell them the pre-order is cancelled', place: 'Send the price and ask where it goes' }[ask], ask,
+        /^sizea?$/.test(ask) && chartButtons(chartFor(o), o), quiet(ask) && h('div', { style: 'margin-top:12px' }, h('p', {}, 'No reply for two days. Ask once more:'), msgBlock(o, 'askagain')));
+      if (/^sizea?$/.test(ask)) parts[parts.length - 1].firstChild.after(chartPick(o));
       P({ colour: 'Fill in their colour', size: 'Fill in their size', place: 'Fill in where it goes' }[step], h('div', { id: 'stepfields' }), o.practice && h('div', { className: 'acts' }, btn('Fill in sample details', () => { fieldSig = ''; edit(o.id, Object.assign({}, SAMPLE[step === 'size' ? by : step]), null, { all: true }); })));
       if (step === 'colour') { if (o.handle) more.push(msgBlock(o, 'comment', true)); }
       else {
         
-        if (step === 'size') { ['size', 'shots', 'pair'].filter(k => k !== ask).forEach(k => more.push(msgBlock(o, k, true))); more.push(msgBlock(o, 'waistask', true)); }
+        if (step === 'size') { ['sizea', 'size', 'shots', 'pair'].filter(k => k !== ask && !(/^sizea?$/.test(ask) && /^sizea?$/.test(k))).forEach(k => more.push(msgBlock(o, k, true))); more.push(msgBlock(o, 'waistask', true)); }
         else if (C.sizeBy(o) === 'chart' && !o.usual) more.push(msgBlock(o, 'waistask', true));
       }
       go.unshift(h('button', { type: 'button', className: 'main', id: 'next-btn', onclick: () => goNext(o.id) })); break;
@@ -407,7 +430,7 @@ function goNext(id) {
   if (n.need.length) { toast('Still needed: ' + n.need.join(', ')); showField(n.to); return; }
   if (n.closed) { toast('Open pre-orders in Setup first'); return; } if (n.setup && n.setup.length) { toast('Add ' + n.setup.join(', ') + ' in Setup first'); return; }
   const step = C.stepOf(o); if (step === 'place') { makeInvoice(o); toast('Invoice made. Send it next.'); return; }
-  to(o, step === 'colour' ? 'sizing' : 'sized', step === 'colour' ? 'On to the size' : 'On to the location', { sent: { askagain: null } })();
+  to(o, step === 'colour' ? 'sizing' : 'sized', step === 'colour' ? 'On to the size' : 'On to the location', Object.assign({ sent: { askagain: null } }, step === 'colour' && !o.sizeChart && !o.repeat && { sizeChart: chartFor(o) }))();
 }
 // Opens All details at one field.
 function showField(k) { const e = $('#f-' + k); if (!e) return; const d = e.closest('details'); if (d) d.open = true; e.focus({ focusVisible: true }); e.scrollIntoView({ block: 'center' }); }
@@ -422,7 +445,7 @@ const photoBox = o => h('div', { className: 'full' }, h('div', { className: 'act
 // A new order for someone who has ordered before keeps their details and size, and starts at the colour.
 function again(o) {
   const keep = {}; ['practice', 'name', 'handle', 'phone', 'state', 'city', 'address', 'door', 'centre', 'consent', 'consentAt', 'sizeBy', 'letter', 'usual', 'height', 'waist', 'hip', 'thigh', 'length', 'fit', 'stringWaist', 'stringHip', 'photoWaist', 'photoHip', 'photoLeg'].forEach(k => { if (o[k] != null && o[k] !== '') keep[k] = o[k]; });
-  go('o-' + create(Object.assign(keep, { history: [{ at: now(), text: 'Ordering again. Details and size copied from ' + (o.inv ? o.inv.no : 'their last order') }] })));
+  go('o-' + create(Object.assign(keep, { repeat: true, history: [{ at: now(), text: 'Ordering again. Details and size copied from ' + (o.inv ? o.inv.no : 'their last order') }] })));
 }
 const photosLeft = o => o.photoWaist && !o.photosGone ? h('div', { className: 'warn' }, h('p', { style: 'margin:0 0 8px' }, 'You have their size now. You promised to delete their photos, so remove them from the chat and from your phone or computer. This page never kept them.'), btn('I deleted the photos', () => save(o.id, { photosGone: now() }, 'Photos deleted from the chat and the device'))) : null;
 const msgBlockIf = (o, k) => o.refund ? msgBlock(o, k, true) : null;
@@ -527,7 +550,7 @@ $('#search').addEventListener('input', e => { query = e.target.value; renderList
 function shopTexts(s) {
   return [
     ['Greeting, sent by itself', `Hi, welcome to ${s.brand}. We make one trouser, the gurkha, in your size. Each pair is a pre-order.\n\n${s.selling ? "I'll send you the price and the ready date before you pay anything." : "Pre-orders aren't open yet, but I can take your colour and size now. There's nothing to pay."}\n\nStep 1 of 3. Which colour do you want?\n\n${C.colourList(s)}\n\nReply with the number.`],
-    ['/size', C.blank('size', s)],
+    ['/size', C.blank('sizea', s)],
     ['/custom', C.blank('shots', s)],
     ['/where', C.blank('place', s)],
     ['/price', s.price ? `Each pair is ${C.money(s.price)}, plus delivery. It's a pre-order, so your pair is made after you pay. I'll send an invoice with the full total before you pay anything.` : "I'll share the price and the ready date when pre-orders open. There's nothing to pay before then."],
@@ -563,10 +586,10 @@ function renderSetup() {
       h('fieldset', {}, h('legend', {}, 'Practice, backup and sign out'), h('p', { className: 'small' }, 'A practice order uses made-up prices and a made-up account. It never counts in your totals.'), h('div', { className: 'acts' }, btn('Start a practice order', practice), btn('Save all orders as a sheet', exportCsv), h('form', { method: 'post', action: document.body.dataset.base + '/logout' }, h('button', { type: 'submit', style: 'width:100%' }, lab('Sign out'))))))));
 }
 async function exportCsv() {
-  const cols = ['name', 'handle', 'phone', 'stage', 'colours', 'size by', 'letter', 'usual', 'height', 'finished waist', 'finished hip', 'finished thigh', 'finished inside leg', 'state', 'city', 'address', 'invoice', 'total', 'paid', 'readyBy', 'courier', 'tracking', 'created', 'notes'];
+  const cols = ['name', 'handle', 'phone', 'stage', 'colours', 'size by', 'letter', 'usual', 'height', 'finished waist', 'finished hip', 'finished thigh', 'finished inside leg', 'state', 'city', 'address', 'invoice', 'total', 'paid', 'readyBy', 'courier', 'tracking', 'created', 'size chart', 'notes'];
   const cell = x => { let t = String(x == null ? '' : x); if (/^[=+\-@\t]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
   const fin = { 'finished waist': 'waist', 'finished hip': 'hip', 'finished thigh': 'thigh', 'finished inside leg': 'length' };
-  const rows = live().map(o => cols.map(c => cell(fin[c] ? (C.sizing(o, S().chart) || {})[fin[c]] : c === 'size by' ? C.BY[C.sizeBy(o)] : c === 'stage' ? C.stageName(o.stage) : c === 'colours' ? C.itemText(o) : c === 'invoice' ? o.inv && o.inv.no : c === 'total' ? o.inv && o.inv.total : c === 'paid' ? C.paidTotal(o) || '' : o[c])).join(','));
+  const rows = live().map(o => cols.map(c => cell(fin[c] ? (C.sizing(o, S().chart) || {})[fin[c]] : c === 'size by' ? C.BY[C.sizeBy(o)] : c === 'stage' ? C.stageName(o.stage) : c === 'size chart' ? o.chartSent : c === 'colours' ? C.itemText(o) : c === 'invoice' ? o.inv && o.inv.no : c === 'total' ? o.inv && o.inv.total : c === 'paid' ? C.paidTotal(o) || '' : o[c])).join(','));
   try { await downloads.save({ filename: 'orders ' + fmtInput(new Date()) + '.csv', data: '\ufeff' + [cols.join(',')].concat(rows).join('\r\n') }); toast('Saved'); } catch (e) { if (!e || e.code !== 'declined') toast("The sheet didn't save. Try again."); }
 }
 
@@ -579,6 +602,15 @@ const since = k => { const d = new Date(); d.setHours(0, 0, 0, 0); if (k === 'we
 const many1 = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
 // Bars with their name and number beside them, so nothing depends on colour or on hovering.
 const bars = (rows, unit, onclick) => { const top = Math.max(...rows.map(r => r[1])); return h('table', { className: 'bars' }, h('tbody', {}, rows.map(([n, v, k]) => h('tr', {}, h('th', { scope: 'row' }, onclick ? btn(n, () => onclick(k), 'link') : n), h('td', { className: 'track', 'aria-hidden': 'true' }, h('i', { style: 'width:' + Math.max(2, v / top * 100) + '%' })), h('td', { className: 'v' }, unit ? many1(v, unit) : v))))); };
+// Chart A against chart B, over all time. Shares only show once both have gone to enough buyers for them to mean something.
+function chartResult() {
+  const t = C.chartTest(live()), cell = (k, w) => h('td', {}, h('b', {}, t[k][w]), t.enough && w !== 'got' ? ' (' + Math.round(t[k][w] / t[k].got * 100) + '%)' : '');
+  const say = !t.enough ? 'Too early to tell. Each chart needs to go to ' + C.ENOUGH + ' buyers first.' : !t.ahead ? 'Both charts have the same share of buyers who paid.' : 'Chart ' + t.ahead + ' has the bigger share of buyers who paid.' + (t.sure ? ' The gap is bigger than luck usually makes.' : ' The gap is small enough to be luck, so keep both going.');
+  return h('div', { className: 'best one' }, h('section', {}, h('p', { className: 'say' }, say),
+    h('table', { className: 'versus' }, h('thead', {}, h('tr', {}, h('td', {}), h('th', { scope: 'col' }, 'Chart A', h('small', {}, CHARTS.A.about)), h('th', { scope: 'col' }, 'Chart B', h('small', {}, CHARTS.B.about)))),
+      h('tbody', {}, [['got', 'Buyers who got it'], ['size', 'Sent a size back'], ['paid', 'Paid']].map(([w, n]) => h('tr', {}, h('th', { scope: 'row' }, n), cell('A', w), cell('B', w))))),
+    h('p', { className: 'small', style: 'margin:12px 0 0' }, 'All time. A buyer counts under the first chart you sent them. If you delete an order, it leaves these counts too.')));
+}
 const tools = {
   sales() {
     const v = $('#view-sales'), from = since(range), x = C.stats(live(), from), none = !x.orders, when = { week: ' this week', month: ' this month', all: ' yet' }[range], keep = document.activeElement;
@@ -593,7 +625,8 @@ const tools = {
       none ? null : h('div', { className: 'best' }, [['Pairs by colour', x.colours], ['Pairs by size', x.sizes], ['Pairs by state', x.states]].map(([n, m]) => h('section', {}, h('h3', {}, n), bars(m.slice(0, 6), 'pair'), m.length > 6 ? h('p', { className: 'small' }, 'And ' + (m.length - 6) + ' more with ' + many1(m.slice(6).reduce((a, r) => a + r[1], 0), 'pair') + '.') : null))),
       h('h2', {}, 'Right now'),
       h('dl', { className: 'tiles' }, tile('Waiting for payment', C.money(x.waiting), many1(x.unpaid, 'invoice') + ' not paid yet'), x.balance ? tile('Balances to collect', C.money(x.balance), 'on orders already sold') : null),
-      h('div', { className: 'best one' }, h('section', {}, h('h3', {}, 'Orders at each stage'), bars(C.ALL.map(s => [s.name, live().filter(o => o.stage === s.k).length, s.k]).filter(r => r[1]), '', k => { filter = k; go('orders'); })))];
+      h('div', { className: 'best one' }, h('section', {}, h('h3', {}, 'Orders at each stage'), bars(C.ALL.map(s => [s.name, live().filter(o => o.stage === s.k).length, s.k]).filter(r => r[1]), '', k => { filter = k; go('orders'); }))),
+      h('h2', {}, 'Size chart test'), chartResult()];
     v.replaceChildren(h('h2', {}, 'Sales'), ...body.filter(Boolean)); if (keep && keep.id && !keep.isConnected) { const e = document.getElementById(keep.id); if (e) e.focus({ preventScroll: true }); }
   },
   messages() {
@@ -617,7 +650,7 @@ const tools = {
     $('#view-sizes').replaceChildren(
       h('h2', {}, 'S to XXL ', s.chartChecked ? null : h('span', { className: 'tag' }, 'Draft')), h('p', {}, 'The buyer picks a letter. The number they wear now sets the waist, because one letter covers several.' + (s.chartChecked ? '' : ' These are a draft until your tailor corrects them.')),
       h('div', { className: 'chart read' }, h('table', {}, h('thead', {}, h('tr', {}, ['Letter', 'Waist they wear', 'Hips, body'].map(x => h('th', {}, x)))), h('tbody', {}, C.letterChart(s.chart).map(r => h('tr', {}, h('td', {}, h('b', {}, r.letter)), h('td', {}, r.from + ' to ' + r.to), h('td', {}, r.hipFrom + ' to ' + r.hipTo)))))),
-      h('div', { className: 'narrow' }, chartButtons(), h('p', { className: 'small', style: 'margin-top:8px' }, 'A picture of this chart to send in WhatsApp or post. It follows the numbers in Setup.')),
+      h('div', { className: 'narrow' }, h('h3', {}, 'Pictures to send'), h('p', {}, 'Chart A asks for the number on the trousers they wear now. Chart B shows waist and hips. Both follow the numbers in Setup, and each order tells you which one to send.'), chartButtons('A'), chartButtons('B')),
       h('h2', {}, 'Custom size from photos'), h('p', {}, 'Two photos beside a plain A4 sheet, their height, and a string around the waist and hips. Photos taken at home are about 1.5 inches out on average, and can be more than 3 inches out. So the string sets the waist, and the photos catch a mistake.'),
       h('div', { className: 'acts narrow' }, btn('Try it with two photos', () => openPhotos(null))),
       h('h2', {}, 'Measure a pair that fits'), h('p', {}, 'The most exact way. Use a pair that already fits, not the body and not stretchy jeans. Zip and button it, lay it flat, and measure straight across. The book does the doubling.'),

@@ -122,3 +122,4 @@ input[type=file]{padding:9px;font-size:14px}.chart select{padding:4px;min-height
 @media(min-width:760px){.tiles{grid-template-columns:2fr 1fr 1fr}.tiles .big{grid-column:auto}}
 #detail .peek{margin:18px 0}.peek~#need,.peek~.go{padding-left:0}
 @media(max-width:480px){h1{font-size:28px}#add{padding-inline:12px}.tabs.wrap{padding-inline:4px;gap:0}.tabs a{flex:1 1 auto;padding:9px 4px 7px;font-size:14px;flex-direction:column;gap:3px}.tabs .ic{width:22px;height:22px}}
+.say{font-weight:600;font-size:17px}.versus th,.versus td{padding:9px 8px 9px 0;font-size:16px}.versus thead th{color:var(--ink);vertical-align:bottom}.versus small{display:block;font-weight:400;color:var(--soft)}.versus tbody th{font-weight:400;color:var(--ink)}

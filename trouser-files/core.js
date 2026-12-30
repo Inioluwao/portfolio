@@ -245,6 +245,25 @@
     const dueNow = total == null ? null : S.payPlan === 'deposit' ? Math.round(total * S.depositPct / 100) : total;
     return { n, price, fee, goods, total, dueNow, balance: total == null ? null : total - dueNow };
   }
+  // The size chart test. Buyers get chart A or B in turn: whichever has gone out to fewer comes next, A first.
+  const ENOUGH = 20;
+  const nextChart = orders => { const n = k => orders.filter(o => !o.practice && (o.chartSent || o.sizeChart) === k).length; return n('B') < n('A') ? 'B' : 'A'; };
+  // An order counts under the first chart it was sent. Orders with no chart recorded count in neither.
+  function chartTest(orders) {
+    const out = { A: { got: 0, size: 0, paid: 0 }, B: { got: 0, size: 0, paid: 0 } };
+    for (const o of orders) {
+      const c = out[o.chartSent]; if (!c || o.practice) continue;
+      const paid = paidTotal(o), due = o.inv ? o.inv.dueNow == null ? o.inv.total : o.inv.dueNow : 0; c.got++;
+      if (o.letter || ['usual', 'stringWaist', 'waist'].some(k => num(o[k]))) c.size++;
+      if (o.inv && paid > 0 && (paid >= due || !['waitlist', 'sizing', 'sized', 'unpaid'].includes(o.stage))) c.paid++;
+    }
+    const a = out.A, b = out.B; out.enough = a.got >= ENOUGH && b.got >= ENOUGH;
+    if (out.enough) { // is the gap in how many paid bigger than luck alone usually makes? (about 95% sure)
+      const x = a.paid / a.got, y = b.paid / b.got, all = (a.paid + b.paid) / (a.got + b.got), wide = Math.sqrt(all * (1 - all) * (1 / a.got + 1 / b.got));
+      out.ahead = x === y ? '' : x > y ? 'A' : 'B'; out.sure = wide > 0 && Math.abs(x - y) / wide >= 1.96;
+    }
+    return out;
+  }
   const paidTotal = o => (o.payments || []).reduce((a, p) => a + (+p.amount || 0), 0);
   // Sales worked out from the saved orders. An order is a sale from the payment that covers what its invoice asks for first.
   // Refunded orders are left out. Money goes to the trousers first, then to delivery, so part payments split cleanly.
@@ -331,13 +350,17 @@ Hip:
 Thigh:
 Inside leg:`;
   const colourList = S => S.colours.map((c, i) => (i + 1) + '. ' + c).join('\n');
+  // Chart A: each letter with the numbers people already wear. The example is always one the chart really has.
+  const numberRows = S => letterChart(S.chart).map(r => { const n = []; for (let i = Math.ceil(r.from); i <= r.to; i++) n.push(i); return { letter: r.letter, numbers: n }; });
+  const sizeLike = S => { const rows = numberRows(S), r = rows.find(x => x.letter === 'M') || rows[0]; return r ? r.letter + ', ' + r.numbers[Math.min(2, r.numbers.length - 1)] + ", 5'10" : "M, 34, 5'10"; };
   const sizeList = S => letterChart(S.chart).map(r => r.letter + ': waist ' + r.from + ' to ' + r.to + ', hips ' + r.hipFrom + ' to ' + r.hipTo).join('\n');
   // The smallest and biggest delivery fee from where you send, for before the buyer's state is known.
   const feeRange = S => { const from = ROUTES[S.sendFrom] ? S.sendFrom : 'Abuja', f = ROUTES[from].map(z => { const own = ((S.fees || {})[from] || {})[z.zone]; return own != null && own !== '' ? +own : z.fee; }), a = Math.min(...f), b = Math.max(...f); return a === b ? money(a) : money(a) + ' to ' + money(b) + ', depending on your state'; };
   const T = {
     comment: { name: 'Reply under the comment', text: "You're on it. Send me \"trouser\" in a message and I'll show you how to pre-order a pair in your size." },
     colour: { name: 'Step 1: ask for the colour', text: "Hi {first}, it's {brand}. Thanks for commenting \"trouser\".\n\nWe make one trouser, the gurkha: a wide waistband that wraps across the front and closes with side buckles, so you don't need a belt. Each pair is a pre-order, made in your size after you pay. There's nothing to pay yet.\n\nThere are 3 quick steps: colour, size, then where to send it.\n\nStep 1 of 3. Which colour do you want?\n\n{colours}\n\nReply with the number.{reach}" },
-    size: { name: 'Step 2: ask for the size', text: "Step 2 of 3. What's your size?\n\n{sizes}\n\nThe waist is the number on trousers that fit you now. For hips, measure around the widest part.\n\nReply with your letter, your waist number and your height, like this:\nL, 36, 5'10\n\nNot sure, or between two sizes? Reply CUSTOM and I'll work out your size with you." },
+    sizea: { name: 'Step 2: ask for the size, chart A', text: "Step 2 of 3. What number is on the trousers you wear now?\n\n{numbers}\n\nFind your number. The letter beside it is your size.\n\nReply with your size, number and height, like this:\n{sizelike}\n\nNot sure? Reply CUSTOM and I'll work it out with you." },
+    size: { name: 'Step 2: ask for the size, chart B', text: "Step 2 of 3. What's your size?\n\n{sizes}\n\nThe waist is the number on trousers that fit you now. For hips, measure around the widest part.\n\nReply with your letter, your waist number and your height, like this:\nL, 36, 5'10\n\nNot sure, or between two sizes? Reply CUSTOM and I'll work out your size with you." },
     shots: { name: 'Custom size: ask for photos', text: "Step 2 of 3, custom size.\n\nI need two photos and two string measurements. Please only do this if you're 18 or older.\n\nGet ready:\n1. Wear a fitted T-shirt with fitted shorts or trousers. Take off your shoes and belt, and empty your pockets.\n2. Tape a plain A4 sheet upright on the wall at waist height. If you have no A4, use a ₦1,000 note standing on its short side, and tell me.\n3. Stand next to the sheet without covering it, with your heels close to the wall.\n4. Put the phone about 3 metres away (4 big steps) and at waist height, held straight. Use the normal 1x camera, not wide or zoom.\n\nPhoto 1: face the phone, with your arms a little away from your body.\nPhoto 2: turn sideways, with your arms crossed on your chest.\nGet your whole body in, head to feet. You can cover your face.\n\nThe string: wrap it around your waist at your belly button, mark where it meets, then lay it along a ruler. Do the same around the widest part of your hips. Photos alone can be a few inches out, so I use both.\n\nSend the photos with this filled in, in inches:\n\nHeight:\nString waist:\nString hips:\nUsual size:\n\nI only use the photos to work out your size, and I delete them once I have it.\n\nIf you have trousers that fit you perfectly, reply PAIR. Measuring those is even better." },
     pair: { name: 'Custom size: measure a pair that fits', text: "Step 2 of 3, custom size.\n\nTake a pair that already fits you, not stretchy jeans.\n\n{how}" },
     waistask: { name: 'Ask for the waist number', text: "Thanks {first}. What's the waist number on trousers that fit you now, like 34 or 36? This waistband has no belt loops, so I want to get your waist right." },
@@ -366,7 +389,7 @@ Inside leg:`;
   const FIXED_KEYS = ['tailor'];
   // The messages in the order they get used, with when to send each one.
   const FLOW = [
-    ['Step 1 and 2: colour and size', [['comment', 'Under their \"trouser\" comment'], ['colour', 'When they message you'], ['size', 'When they have picked a colour'], ['shots', 'When they reply CUSTOM'], ['pair', 'When they reply PAIR'], ['waistask', 'When they give a letter but no waist number'], ['askagain', 'After two days with no reply. Send it once'], ['onlist', 'When you have the size, if pre-orders are not open yet']]],
+    ['Step 1 and 2: colour and size', [['comment', 'Under their \"trouser\" comment'], ['colour', 'When they message you'], ['sizea', 'When they have picked a colour, if it is chart A\u2019s turn'], ['size', 'When they have picked a colour, if it is chart B\u2019s turn'], ['shots', 'When they reply CUSTOM'], ['pair', 'When they reply PAIR'], ['waistask', 'When they give a letter but no waist number'], ['askagain', 'After two days with no reply. Send it once'], ['onlist', 'When you have the size, if pre-orders are not open yet']]],
     ['Step 3: location and invoice', [['place', 'When you have the size. It has the price and the terms, so send it before any payment'], ['invoice', 'When they send their location'], ['remind', 'After a day with no payment'], ['release', 'When the time on the invoice has run out']]],
     ['Order progress', [['paid', 'When the money shows in your bank app'], ['making', 'When the tailor has it'], ['status', 'Any time they ask where their order is'], ['late', 'As soon as you know the date will slip'], ['balance', 'Only if you took part of the payment first'], ['ready', 'When you have checked the pair'], ['sent', 'When the courier has it'], ['fitcheck', 'The day it arrives'], ['photo', 'A day later, if they like it']]],
     ['To the tailor', [['tailor', 'Once the pair is paid for']]],
@@ -397,7 +420,7 @@ Inside leg:`;
     const balance = inv ? inv.total - paidTotal(o) : null;
     const v = {
       first: first(o) || 'there', brand: S.brand, items: itemText(o), size: !z ? '' : z.by === 'chart' ? z.letter + (num(o.usual) ? ' (waist ' + num(o.usual) + ')' : '') : 'custom, from ' + (z.by === 'body' ? (num(o.photoWaist) ? 'your photos and string' : 'your string measurements') : 'the pair you measured'), price: money(price),
-      how: howTo(S), colours: colourList(S), sizes: sizeList(S), product: productName(inv ? inv.product : S.product), feerange: feeRange(S), stepneeds: { colour: 'your colour', size: 'your size', place: 'your delivery details' }[stepOf(o)], payplan: payPlan(S), reach: !o.phone && S.whatsapp ? "\n\nIf it's easier, message me on WhatsApp: " + S.whatsapp + '.' : '',
+      how: howTo(S), colours: colourList(S), sizes: sizeList(S), numbers: numberRows(S).map(x => x.letter + ': ' + x.numbers.join(', ')).join('\n'), sizelike: sizeLike(S), product: productName(inv ? inv.product : S.product), feerange: feeRange(S), stepneeds: { colour: 'your colour', size: 'your size', place: 'your delivery details' }[stepOf(o)], payplan: payPlan(S), reach: !o.phone && S.whatsapp ? "\n\nIf it's easier, message me on WhatsApp: " + S.whatsapp + '.' : '',
       days: inv ? inv.makeDays : S.makeDays, invoice: inv ? inv.no : o.released || '', zone: inv ? inv.zone : place(o), door: inv ? inv.how : howText(o, rt), deliveryline: rt && o.city ? 'Delivery to ' + place(o) + ': ' + money(s.fee) + '\n' + howText(o, rt) + '\n' : '',
       placeask: rt && o.city ? "If yes, I'll send your invoice." : 'If yes, tell me your state and city so I can add delivery.',
       addressask: rt && rt.how === 'centre' ? "You'll collect it from the " + rt.courier + ' centre' + (o.centre ? ' at ' + o.centre : ' nearest to ' + (o.city || 'you')) + '. Please send a phone number you will answer' + (o.phone ? ', or tell me if this one is right: ' + o.phone : '') + '.' : o.address ? 'Please check the delivery address, and that the rider can call this number:\n' + [o.address, place(o), o.phone].filter(Boolean).join('\n') : 'Please send your full address in ' + (place(o) || 'your city') + ', a landmark, and a phone number you will answer.',
@@ -429,7 +452,7 @@ Inside leg:`;
   const payPlan = S => S.payPlan === 'deposit' ? S.depositPct + '% when you order, and the rest before delivery' : 'in full when you order';
   // One message with the buyer's details left as [gaps], for reading or copying without an order.
   function blank(key, S) {
-    const v = { first: '[name]', brand: S.brand, how: howTo(S), colours: colourList(S), sizes: sizeList(S), product: productName(S.product), feerange: feeRange(S), stepneeds: '[your colour, your size or your delivery details]', payplan: payPlan(S), reach: '', items: '[colour]', size: '[size]', nowat: '[where it is]', nextup: '[what happens next]', readyline: '', fitline: '', tailorsize: '[size]', tailornotes: S.tailorNotes, price: money(S.price) || '[your price]', days: S.makeDays || '[days to make a pair]', invoice: '[invoice number]',
+    const v = { first: '[name]', brand: S.brand, how: howTo(S), colours: colourList(S), sizes: sizeList(S), numbers: numberRows(S).map(x => x.letter + ': ' + x.numbers.join(', ')).join('\n'), sizelike: sizeLike(S), product: productName(S.product), feerange: feeRange(S), stepneeds: '[your colour, your size or your delivery details]', payplan: payPlan(S), reach: '', items: '[colour]', size: '[size]', nowat: '[where it is]', nextup: '[what happens next]', readyline: '', fitline: '', tailorsize: '[size]', tailornotes: S.tailorNotes, price: money(S.price) || '[your price]', days: S.makeDays || '[days to make a pair]', invoice: '[invoice number]',
       deliveryline: 'Delivery to [city]: [fee]\n', placeask: 'If yes, tell me your state and city so I can add delivery.', lines: '[number] x [colour] ' + productName(S.product) + ': [amount]', lines2: '[number] x [colour]', zone: '[city]', delivery: '[fee]', door: '[to your door, or the centre to collect from]', total: '[total]',
       duelines: S.payPlan === 'deposit' ? 'Pay now: [amount]\nBefore delivery: [amount]\n' : '', waist: '[waist]', hip: '[hip]', thigh: '[thigh]', thighcut: '[thigh]', length: '[inside leg]', hem: '[hem]', fit: '[fit]', notes: '', tailorby: '[date]', pay: payText(S) || '[your bank account]', payby: '[day and time]', due: '[amount]', amount: '[amount]', ready: '[date]', balance: '[amount]',
       addressask: 'Please send your full address, a landmark, and a phone number you will answer.', courier: '[courier]', waybill: 'Waybill number: [number]\n', arrive: 'Please keep your phone on for the rider.', refund: '[amount]' };
@@ -449,7 +472,7 @@ Inside leg:`;
         return waitOn(hoursSince(asked, now), 'the colour');
       }
       case 'sizing': {
-        const bad = measureProblems(o, S.chart)[0], custom = o.custom || sizeBy(o) === 'body', last = Math.max(...['size', 'shots', 'pair', 'waistask'].map(k => +new Date(sent[k] || 0)));
+        const bad = measureProblems(o, S.chart)[0], custom = o.custom || sizeBy(o) === 'body', last = Math.max(...['sizea', 'size', 'shots', 'pair', 'waistask'].map(k => +new Date(sent[k] || 0)));
         if (isSized(o)) return bad ? [1, 'Check the size'] : [1, 'Size is in. Go to the location'];
         if (custom && !sent.shots && !sent.pair) return [1, 'Send the custom size steps'];
         if (!last && !sent.ask) return [1, 'Ask for the size'];
@@ -488,6 +511,6 @@ Inside leg:`;
       default: return [0, 'Closed'];
     }
   }
-  const api = { STATES, ROUTES, GIG, FEZ, place, route, howText, STAGES, SIDE, ALL, stageName, CHART, DEFAULTS, PRACTICE, withDefaults, settingsFor, num, inch, money, phoneIntl, cleanHandle, first, label, pairs, itemText, sizing, sizeBy, BY, LETTERS, letterChart, heightIn, legFromHeight, fromPhotos, SHEETS, stepOf, needStep, productName, feeRange, colourList, sizeList, EASE, WHERE, measureProblems, isSized, missingSize, readHandles, sums, stats, paidTotal, invoiceNeeds, makeInvoice, reinvoice, invoiceChanged, nextInvoiceNo, invoiceCode, day, longDay, addDays, hoursSince, T, FIXED_KEYS, FLOW, blank, doorTowns, fill, todo, howTo, payText };
+  const api = { STATES, ROUTES, GIG, FEZ, place, route, howText, STAGES, SIDE, ALL, stageName, CHART, DEFAULTS, PRACTICE, withDefaults, settingsFor, num, inch, money, phoneIntl, cleanHandle, first, label, pairs, itemText, sizing, sizeBy, BY, LETTERS, letterChart, heightIn, legFromHeight, fromPhotos, SHEETS, stepOf, needStep, productName, feeRange, colourList, sizeList, numberRows, sizeLike, EASE, WHERE, measureProblems, isSized, missingSize, readHandles, sums, stats, nextChart, chartTest, ENOUGH, paidTotal, invoiceNeeds, makeInvoice, reinvoice, invoiceChanged, nextInvoiceNo, invoiceCode, day, longDay, addDays, hoursSince, T, FIXED_KEYS, FLOW, blank, doorTowns, fill, todo, howTo, payText };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);
