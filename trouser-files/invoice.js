@@ -56,9 +56,14 @@ window.drawInvoice = function (o, S) {
     if (inv.payLink) { const l = wrap((a.number ? 'Or pay here: ' : 'Pay here: ') + inv.payLink, R - M); l.forEach(t => { txt(t, M, y); y += 4.6; }); }
     txt('Write ' + inv.no + ' as the reference.', M, y, { c: soft }); y += 8;
   } else { txt('Ready by ' + C.longDay(o.readyBy), M, y, { b: 1, s: 10.5 }); y += 8; }
-  const terms = String(inv.terms || '').split('\n').filter(Boolean);
-  terms.forEach(t => { const l = wrap(t, R - M - 3, 7.6); if (y + l.length * 3.3 > 202) { d.addPage(); y = 14; } txt('•', M, y, { s: 7.6, c: soft }); l.forEach(x => { txt(x, M + 3, y, { s: 7.6, c: soft }); y += 3.3; }); y += 0.9; });
-  if (S.whatsapp) txt('Questions? WhatsApp ' + S.whatsapp, M, Math.min(y + 3, 205), { s: 8.5, b: 1 });
+  // Terms that mention a refund print in very small text at the foot of the page, in the same words. The rest stay where they were.
+  const terms = String(inv.terms || '').split('\n').filter(t => t.trim()), small = t => /refund|money back/i.test(t);
+  terms.filter(t => !small(t)).forEach(t => { const l = wrap(t, R - M - 3, 7.6); if (y + l.length * 3.3 > 202) { d.addPage(); y = 14; } txt('•', M, y, { s: 7.6, c: soft }); l.forEach(x => { txt(x, M + 3, y, { s: 7.6, c: soft }); y += 3.3; }); y += 0.9; });
+  const foot = terms.filter(small).flatMap(t => wrap(t, R - M, 6)), top = 204 - foot.length * 2.6;
+  if (S.whatsapp) y += 3;
+  if (foot.length && y > top - 2) { d.addPage(); y = 14; }
+  if (S.whatsapp) txt('Questions? WhatsApp ' + S.whatsapp, M, Math.min(y, 205), { s: 8.5, b: 1 });
+  foot.forEach((t, n) => txt(t, M, top + (n + 1) * 2.6, { s: 6, c: soft }));
   return d;
 };
 
