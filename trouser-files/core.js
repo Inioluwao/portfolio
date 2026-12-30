@@ -228,10 +228,12 @@
     return pairs(o) ? out : ['colour'].concat(out);
   };
   const isSized = o => !missingSize(o).length;
-  // The buyer's three steps. Only orders that haven't been invoiced move between them.
-  const stepOf = o => !pairs(o) ? 'colour' : !isSized(o) ? 'size' : 'place';
+  // The buyer's three steps. needStep is the first one with something missing. stepOf is the one the order is on:
+  // an order stays there until you press Next, so typing or pasting never moves it.
+  const needStep = o => !pairs(o) ? 'colour' : !isSized(o) ? 'size' : 'place';
   const STEP_STAGE = { colour: 'waitlist', size: 'sizing', place: 'sized' };
-  const stageFor = o => Object.values(STEP_STAGE).includes(o.stage) ? STEP_STAGE[stepOf(o)] : o.stage;
+  const stepOf = o => Object.keys(STEP_STAGE).find(k => STEP_STAGE[k] === o.stage) || needStep(o);
+  const stageFor = o => Object.values(STEP_STAGE).includes(o.stage) ? STEP_STAGE[needStep(o)] : o.stage;
 
   // Reads a buyer's reply: the filled form, or plain words such as "waist 17, hip 21.5".
   function readMessage(text, colours) {
@@ -456,13 +458,13 @@ Inside leg:`;
     switch (o.stage) {
       case 'waitlist': {
         const asked = sent.colour || sent.ask; // 'ask' is what this message was called before the three steps
-        if (pairs(o)) return [1, 'Move on to the size'];
+        if (pairs(o)) return [1, 'Colour is in. Go to the size'];
         if (!asked) return [1, 'Ask for the colour'];
         return waitOn(hoursSince(asked, now), 'the colour');
       }
       case 'sizing': {
         const bad = measureProblems(o, S.chart)[0], custom = o.custom || sizeBy(o) === 'body', last = Math.max(...['size', 'shots', 'pair', 'waistask'].map(k => +new Date(sent[k] || 0)));
-        if (isSized(o)) return [1, 'Move on to the location'];
+        if (isSized(o)) return bad ? [1, 'Check the size'] : [1, 'Size is in. Go to the location'];
         if (custom && !sent.shots && !sent.pair) return [1, 'Send the custom size steps'];
         if (!last && !sent.ask) return [1, 'Ask for the size'];
         if (bad && sizeBy(o)) return [1, 'Check the size'];
@@ -472,7 +474,10 @@ Inside leg:`;
         if (!S.selling) return sent.onlist ? [0, 'Waiting for pre-orders to open'] : [1, 'Confirm the size'];
         if (o.released) return sent.release ? [0, 'Pre-order cancelled. The size is saved'] : [1, 'Tell them the pre-order is cancelled'];
         if (measureProblems(o, S.chart).length) return [1, 'Check the size'];
-        return sent.place || sent.open ? (invoiceNeeds(o, S).length ? waitOn(hoursSince(sent.place || sent.open, now), 'their location') : [1, 'Make the invoice']) : [1, 'Send the offer and ask for the location'];
+        if (!(sent.place || sent.open)) return [1, 'Send the offer and ask for the location'];
+        if (missingSize(o).length) return [1, 'Add the ' + missingSize(o).join(', ')];
+        if (!o.name || !o.state || !o.city) return waitOn(hoursSince(sent.place || sent.open, now), 'their location');
+        return [1, invoiceNeeds(o, S).length ? 'Finish your Setup to make the invoice' : 'Make the invoice'];
       case 'unpaid': {
         const over = new Date(now) > new Date(o.inv.payBy);
         if (invoiceChanged(o, S)) return [2, 'Details changed. Update the invoice'];
@@ -481,7 +486,7 @@ Inside leg:`;
         if (!sent.remind && h('invoice') > 24) return [2, 'Not paid yet. Send a reminder'];
         return [0, 'Waiting for payment until ' + day(o.inv.payBy)];
       }
-      case 'paid': return sent.paid ? [1, 'Send the sheet to the tailor'] : [1, 'Confirm the payment'];
+      case 'paid': return sent.paid && sent.tailor ? [1, 'Get the tailor’s OK, then press Next'] : sent.paid ? [1, 'Send the sheet to the tailor'] : [1, 'Confirm the payment'];
       case 'making': {
         const left = (new Date(o.readyBy) - new Date(now)) / 864e5;
         if (left < 0) return [2, 'Late. Agree a new date'];
@@ -496,6 +501,6 @@ Inside leg:`;
       default: return [0, 'Closed'];
     }
   }
-  const api = { STATES, ROUTES, GIG, FEZ, place, route, howText, STAGES, SIDE, ALL, stageName, CHART, DEFAULTS, PRACTICE, withDefaults, settingsFor, num, inch, money, phoneIntl, cleanHandle, first, label, pairs, itemText, sizing, sizeBy, BY, LETTERS, letterChart, heightIn, legFromHeight, fromPhotos, SHEETS, readReply, stepOf, stageFor, productName, feeRange, colourList, sizeList, EASE, WHERE, measureProblems, isSized, missingSize, readMessage, readHandles, sums, paidTotal, invoiceNeeds, makeInvoice, invoiceChanged, nextInvoiceNo, invoiceCode, day, longDay, addDays, hoursSince, T, FIXED_KEYS, FLOW, blank, doorTowns, fill, todo, howTo, payText };
+  const api = { STATES, ROUTES, GIG, FEZ, place, route, howText, STAGES, SIDE, ALL, stageName, CHART, DEFAULTS, PRACTICE, withDefaults, settingsFor, num, inch, money, phoneIntl, cleanHandle, first, label, pairs, itemText, sizing, sizeBy, BY, LETTERS, letterChart, heightIn, legFromHeight, fromPhotos, SHEETS, readReply, stepOf, needStep, stageFor, productName, feeRange, colourList, sizeList, EASE, WHERE, measureProblems, isSized, missingSize, readMessage, readHandles, sums, paidTotal, invoiceNeeds, makeInvoice, invoiceChanged, nextInvoiceNo, invoiceCode, day, longDay, addDays, hoursSince, T, FIXED_KEYS, FLOW, blank, doorTowns, fill, todo, howTo, payText };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);

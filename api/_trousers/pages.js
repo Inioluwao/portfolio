@@ -70,12 +70,12 @@ exports.bookPage = base => `<!DOCTYPE html>
 
 <template id="guide-html">
   <h2>From a comment to a paid pre-order</h2>
-  <div class="phase"><h3>The buyer's three steps</h3><p>Colour, size, then location and invoice. You send each step in WhatsApp, paste their answer into the order, and the book moves on to the next one.</p></div>
+  <div class="phase"><h3>The buyer's three steps</h3><p>Colour, size, then location and invoice. For each step you send a message in WhatsApp, paste their answer into the order, and press Next. An order never moves on until you press Next, and the button tells you what's still missing.</p></div>
   <ol class="path">
-    <li><h4>Step 1: colour</h4><p><b>You:</b> reply under their "trouser" comment so they message you, then send "Step 1". They answer with a number.</p><p><b>By itself:</b> the book reads the colour and moves to the size.</p></li>
+    <li><h4>Step 1: colour</h4><p><b>You:</b> reply under their "trouser" comment so they message you, then send "Step 1". They answer with a number.</p><p><b>By itself:</b> the book reads the colour from their reply.</p></li>
     <li><h4>Step 2: size</h4><p><b>You:</b> send "Step 2". They answer like this: L, 36, 5'10.</p><p><b>By itself:</b> the book works out the waist, hip, thigh, hem and leg, and warns you if the letter and the number don't match.</p></li>
-    <li><h4>Step 2, custom size</h4><p><b>You:</b> if they reply CUSTOM, send the photo steps. Paste their height and string numbers, then tap Size from photos and mark the points on both pictures.</p><p><b>By itself:</b> the book works out the size and warns you if the string and the photos disagree. The string sets the waist. When you have the size, delete their photos from the chat and your phone.</p></li>
-    <li><h4>Step 3: location and invoice</h4><p><b>You:</b> send "Step 3". It has the price, the delivery cost, the ready time, a note that the pictures are AI, and the refund promise. They fill in their address and send it back.</p><p><b>By itself:</b> if nothing is missing, the invoice is made as soon as you read their reply. If something is missing, the book says what. You send the message and share the PDF.</p></li>
+    <li><h4>Step 2, custom size</h4><p><b>You:</b> if they reply CUSTOM, send the photo steps. Paste their height and string numbers, then tap Work out the size from their photos and mark the points on both pictures.</p><p><b>By itself:</b> the book works out the size and warns you if the string and the photos disagree. The string sets the waist. When you have the size, delete their photos from the chat and your phone.</p></li>
+    <li><h4>Step 3: location and invoice</h4><p><b>You:</b> send "Step 3". It has the price, the delivery cost, the ready time, a note that the pictures are AI, and the refund promise. They fill in their address and send it back.</p><p><b>By itself:</b> the invoice fills itself in: number, items, delivery fee, total and your account. Press Next to make it, then send the message and share the PDF.</p></li>
   </ol>
   <p class="small">If pre-orders aren't open yet, take the colour and size, send "Confirm the size", and stop there. To open them, fill in your price, days to make a pair and bank account in Setup, then turn on "Pre-orders are open".</p>
   <div class="phase"><h3>After the invoice</h3><p>Each stage has its own message for the buyer. If they ask where their order is at any time, send "Where is my order?".</p></div>
@@ -99,11 +99,11 @@ exports.bookPage = base => `<!DOCTYPE html>
   <div class="scroll"><table><thead><tr><th>Step</th><th>Free and automatic</th><th>You tap</th></tr></thead><tbody>
     <tr><td class="name">First WhatsApp message</td><td>WhatsApp Business sends your greeting</td><td>Nothing</td></tr>
     <tr><td class="name">TikTok comment</td><td>Nothing. TikTok doesn't let a comment start an automatic message in Nigeria yet</td><td>Paste one line under the comment</td></tr>
-    <tr><td class="name">Colour, size and location</td><td>The book reads the reply, works out the size and moves to the next step</td><td>Paste the reply here</td></tr>
+    <tr><td class="name">Colour, size and location</td><td>The book reads the reply and works out the size</td><td>Paste the reply, then press Next</td></tr>
     <tr><td class="name">Size from photos</td><td>The sums, and a warning if the string disagrees</td><td>Mark 17 points on two photos</td></tr>
     <tr><td class="name">Size sheet for the tailor</td><td>Filled in from the order, as a message and a PDF</td><td>Open WhatsApp, then Send</td></tr>
     <tr><td class="name">Every other message</td><td>Filled in from the order</td><td>Open WhatsApp, then Send</td></tr>
-    <tr><td class="name">Invoice and receipt</td><td>Made when the location comes in: number, items, total, account and PDF</td><td>Send the message, share the PDF</td></tr>
+    <tr><td class="name">Invoice and receipt</td><td>Filled in from the order: number, items, total, account and PDF</td><td>Press Next, send the message, share the PDF</td></tr>
     <tr><td class="name">Payment</td><td>Nothing. Transfers to Moniepoint aren't matched to orders</td><td>Find the invoice number in the bank app, then record it</td></tr>
     <tr><td class="name">Chasing and due dates</td><td>The book sorts what needs you to the top</td><td>Open the book once a day</td></tr>
   </tbody></table></div>

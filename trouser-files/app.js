@@ -37,7 +37,7 @@ function save(id, patch, note, opt) {
   const i = orders.findIndex(o => o.id === id); if (i < 0) return;
   if (!canSave) { toast('Still connecting. Try again in a moment.'); return; }
   if (note) patch.history = (orders[i].history || []).concat({ at: now(), text: note }).slice(-60);
-  if (patch.stage) patch.stageAt = now();
+  if (patch.stage) { patch.stageAt = now(); if (id === openId && patch.stage !== orders[i].stage) moved = true; }
   Object.assign(orders[i], merge(orders[i], patch)); // same object, so buttons already on screen see the change
   write('orders/' + id, 'update', patch); render(opt);
 }
@@ -114,14 +114,16 @@ function msgBlock(o, key, closed) {
   if (drafts[dk] && drafts[dk].base !== f.text) delete drafts[dk];
   const val = drafts[dk] ? drafts[dk].text : f.text, link = t => 'https://wa.me/' + wa + '?text=' + encodeURIComponent(t);
   const a = wa && key !== 'comment' && h('a', { className: 'btn main', href: link(val), target: '_blank', rel: 'noopener', onclick: () => setTimeout(() => markSent(o, key), 400) }, 'Open in WhatsApp');
-  const ta = h('textarea', { value: val, rows: Math.min(16, val.split('\n').reduce((n, l) => n + 1 + Math.floor(l.length / 44), 1)), 'aria-label': C.T[key].name, oninput: () => { drafts[dk] = { base: f.text, text: ta.value }; if (a) a.href = link(ta.value); } });
+  const ta = h('textarea', { value: val, rows: Math.min(9, val.split('\n').reduce((n, l) => n + 1 + Math.floor(l.length / 44), 1)), 'aria-label': C.T[key].name, oninput: () => { drafts[dk] = { base: f.text, text: ta.value }; if (a) a.href = link(ta.value); } });
   const stop = f.missing.length && !drafts[dk];
   const body = [ta, f.missing.length ? h('p', { className: 'warn' }, 'Still missing: ' + [...new Set(f.missing)].join(', ') + '.') : null,
     h('div', { className: 'acts' }, !stop && a, btn('Copy', async () => { if (await copy(ta.value)) markSent(o, key); }, !a ? 'main' : '', { disabled: !!stop }),
       !a && key !== 'comment' && o.handle && !o.practice && key !== 'tailor' && h('a', { className: 'btn', href: 'https://www.tiktok.com/@' + encodeURIComponent(o.handle), target: '_blank', rel: 'noopener' }, 'Open on TikTok'))];
   const when = (o.sent || {})[key];
-  const same = C.todo(o, s)[1] === C.T[key].name, head = (same ? '' : C.T[key].name) + (when ? (same ? 'Done ' : ', done ') + C.day(when) : '');
-  return closed ? h('details', {}, h('summary', {}, C.T[key].name + (when ? ', done ' + C.day(when) : '')), body) : h('div', {}, head ? h('p', { className: 'small', style: 'margin:0 0 6px' }, head) : null, body);
+  const nophone = !wa && key !== 'comment' && (key === 'tailor' ? h('p', { className: 'small', style: 'margin-top:8px' }, 'Add your tailor\u2019s WhatsApp number in ', h('a', { href: '#setup' }, 'Setup'), ' and this opens in their chat, already filled in.')
+    : h('p', { className: 'small', style: 'margin-top:8px' }, 'No WhatsApp number yet. ', btn('Add their number', () => showField('phone'), 'link inl'), ' to open their chat from here.'));
+  if (nophone) body.push(nophone);
+  return closed ? h('details', { className: 'msg', id: 'msg-' + key }, h('summary', {}, h('span', {}, typeof closed === 'string' ? closed : C.T[key].name + (when ? ', sent ' + C.day(when) : ''))), body) : h('div', {}, body);
 }
 
 /* ---------- dialogs ---------- */
@@ -136,28 +138,20 @@ $('#add').addEventListener('click', () => {
     const m = C.readMessage(text, S().colours).data, ph = C.phoneIntl(m.phone);
     if (m.name || m.handle || ph) {
       const hit = live().find(o => !['done', 'closed'].includes(o.stage) && ((m.handle && o.handle && o.handle.toLowerCase() === m.handle.toLowerCase()) || (ph && C.phoneIntl(o.phone) === ph)));
-      const id = hit ? hit.id : create(Object.assign({}, m.handle && { handle: m.handle })); takeReply(id, text); closeDlg(); toast(hit ? 'Added to ' + C.label(hit) : 'Added'); go('o-' + id); return;
+      const id = hit ? hit.id : create(Object.assign({}, m.handle && { handle: m.handle })); if (takeReply(id, text) && C.stageFor(get(id)) !== get(id).stage) save(id, { stage: C.stageFor(get(id)) }); closeDlg(); toast(hit ? 'Added to ' + C.label(hit) : 'Added'); go('o-' + id); return;
     }
     const names = C.readHandles(text), fresh = names.filter(n => !orders.some(o => (o.handle || '').toLowerCase() === n.toLowerCase()));
     if (!names.length) { toast("I couldn't find a TikTok name in that. Put one on each line."); return; }
     fresh.forEach(n => create({ handle: n })); closeDlg(); render(); toast(fresh.length + ' added' + (names.length > fresh.length ? ', ' + (names.length - fresh.length) + ' already there' : ''));
   }, 'main'));
 });
-// Reads what the buyer sent, keeps their words, moves them to the next step, and makes the invoice when nothing is missing.
+// Reads what the buyer sent into the details and keeps their words. The order stays on its step until Next is pressed.
 function takeReply(id, text) {
   const o = get(id), s = SF(o), r = C.readReply(text, o, s); if (!r.got.length) return null;
   const d = r.data; if (d.consent) d.consentAt = now(); if (d.phone && !o.phone) d.consentAt = d.consentAt || now();
   d.replies = (o.replies || []).concat({ at: now(), step: r.step, text: text.trim().slice(0, 1500) }).slice(-20);
-  const next = merge(o, d), stage = C.stageFor(next); if (stage !== o.stage) { d.stage = stage; if (o.sent && o.sent.askagain) d.sent = { askagain: null }; }
-  fieldSig = ''; save(id, d, 'Read from their reply: ' + r.got.join(', '));
-  const made = r.step === 'place' && autoInvoice(id);
-  return { got: r.got, made };
-}
-// Nothing left to ask, the size checks out, and it's clear how the pair gets there.
-function autoInvoice(id) {
-  const o = get(id), s = SF(o), r = C.route(o, s), sent = o.sent || {};
-  if (o.stage !== 'sized' || !s.selling || !(sent.place || sent.open) || C.invoiceNeeds(o, s).length || C.measureProblems(o, s.chart).length || !r || !r.how || !r.checked) return false;
-  makeInvoice(o); return true;
+  if ((d.state && d.state !== o.state) || (d.city && d.city !== o.city)) { d.door = ''; d.centre = ''; }
+  fieldSig = ''; save(id, d, 'Read from their reply: ' + r.got.join(', ')); return r.got;
 }
 function makeInvoice(o) {
   const s = SF(o), n = C.nextInvoiceNo(orders, S()), no = o.practice ? 'PRACTICE-1' : C.invoiceCode(n, s); if (!o.practice) saveSettings({ lastInvoice: n });
@@ -202,6 +196,22 @@ async function savePdf(o, what) {
   catch (e) { console.error(e); if (e && e.code === 'declined') return; toast("The PDF didn't save. Try again."); }
 }
 // Phones, and some computers, can hand the PDF straight to WhatsApp.
+// The size chart as a picture to send or post. It always shows the numbers in Setup.
+async function chartPicture() {
+  const s = S(), rows = C.letterChart(s.chart), W = 1080, H = 640 + rows.length * 124, c = h('canvas', { width: W, height: H }), g = c.getContext('2d');
+  await Promise.all(['400 90px Anton', '400 34px "Libre Franklin"', '700 48px "Libre Franklin"'].map(f => document.fonts.load(f).catch(() => {})));
+  const t = (x, X, Y, f, col, al) => { g.font = f; g.fillStyle = col; g.textAlign = al || 'left'; g.fillText(x, X, Y); }, red = '#740b19', cream = '#f0e8d5', ink = '#241412', L = '"Libre Franklin",sans-serif', A = 'Anton,"Arial Narrow",sans-serif';
+  g.fillStyle = cream; g.fillRect(0, 0, W, H); g.fillStyle = red; g.fillRect(0, 0, W, 250);
+  t(s.brand.toUpperCase(), 72, 100, '400 52px ' + A, cream); t('Size chart', 72, 200, '400 88px ' + A, cream); t('Inches', W - 72, 200, '700 40px ' + L, cream, 'right');
+  t('Size', 72, 330, '700 34px ' + L, '#6d5750'); t('Waist', 470, 330, '700 34px ' + L, '#6d5750', 'center'); t('Hips', 840, 330, '700 34px ' + L, '#6d5750', 'center');
+  rows.forEach((r, i) => { const y = 356 + i * 124; g.fillStyle = i % 2 ? cream : '#fbf7ec'; g.fillRect(48, y, W - 96, 124); t(r.letter, 72, y + 90, '400 76px ' + A, red); t(r.from + ' to ' + r.to, 470, y + 80, '700 50px ' + L, ink, 'center'); t(r.hipFrom + ' to ' + r.hipTo, 840, y + 80, '700 50px ' + L, ink, 'center'); });
+  const y = 356 + rows.length * 124; ['Waist: the number on trousers that fit you now.', 'Hips: measure around the widest part.', 'Between two sizes? Reply CUSTOM.'].forEach((x, i) => t(x, 72, y + 82 + i * 56, '400 36px ' + L, ink));
+  return new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('no picture')), 'image/png'));
+}
+const chartName = () => S().brand + ' size chart.png';
+const chartButtons = () => h('div', { className: 'acts' },
+  canShare && btn('Share the size chart', async () => { try { await navigator.share({ files: [new File([await chartPicture()], chartName(), { type: 'image/png' })] }); } catch (e) { if (e && e.name !== 'AbortError') toast('Sharing didn\u2019t work here. Save the picture instead.'); } }),
+  btn('Save the size chart picture', async () => { try { await downloads.save({ filename: chartName(), data: await chartPicture() }); toast('Saved. Attach it in the chat.'); } catch (e) { console.error(e); if (!e || e.code !== 'declined') toast("The picture didn't save. Try again."); } }));
 const canShare = (() => { try { return !!navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.pdf', { type: 'application/pdf' })] }); } catch { return false; } })();
 async function sharePdf(o, what) {
   try { const f = new File([await makePdf(o, what)], pdfName(o, what), { type: 'application/pdf' }); await navigator.share({ files: [f] }); }
@@ -233,90 +243,117 @@ function invoiceCard(o) {
       h('dl', {}, v.items.map(i => dl(i.qty + ' × ' + i.colour + ' ' + C.productName(v.product), C.money(v.price * i.qty))), dl(h('span', {}, 'Delivery: ' + v.zone, v.how ? h('small', { style: 'display:block' }, v.how) : null), v.fee ? C.money(v.fee) : 'Free'), dl('Total', C.money(v.total), 'tot'),
         paid ? [dl('Paid', C.money(paid)), left ? dl('Left to pay', C.money(left)) : null] : v.balance ? [dl('Pay now', C.money(v.dueNow)), dl('Before delivery', C.money(v.balance))] : null),
       left && v.account.number ? h('div', {}, h('div', { className: 'acct' }, v.account.number), v.account.bank + (v.account.name ? ', ' + v.account.name : '')) : null, left && v.payLink ? h('div', { style: 'overflow-wrap:anywhere' }, 'Pay here: ' + v.payLink) : null)),
-    pdfButtons(o, 'invoice'));
+    o.stage !== 'unpaid' && pdfButtons(o, 'invoice'));
 }
+// What each stage is for, in a few words, and what its Next button leads to.
+const GOAL = { waitlist: 'Get their colour', sizing: 'Get their size', sized: 'Get their location', unpaid: 'Get the payment', paid: 'Give it to the tailor', making: 'Get it made', checked: 'Send it out', sent: 'Get it delivered', done: 'Check they like it', fixing: 'Fix the pair', refund: 'Give the money back', closed: 'Closed' };
+let moved = false; // set when the open order changes stage, so the page goes back to the top of the new one
+const to = (o, stage, note, more) => () => { fieldSig = ''; save(o.id, Object.assign({ stage }, more), note); };
+// Every stage has the same shape: numbered parts from top to bottom, then one Next button. Messages for other moments sit under it.
 function renderNext(o) {
-  const s = SF(o), box = [], acts = [], t = C.todo(o, s), sent = o.sent || {}, z = C.sizing(o, s.chart), A = (n, f, c, m) => acts.push(btn(n, f, c, m));
-  const to = (stage, note, more) => () => { fieldSig = ''; save(o.id, Object.assign({ stage }, more), note); if (innerWidth < 900) scrollTo(0, 0); };
-  const M = (k, closed) => box.push(msgBlock(o, k, closed));
-  if (o.lateMsg && ['paid', 'making'].includes(o.stage)) { M('late'); box.push(h('div', { className: 'acts' }, btn('They know about the new date', () => save(o.id, { lateMsg: false })))); }
+  const s = SF(o), t = C.todo(o, s), sent = o.sent || {}, z = C.sizing(o, s.chart), parts = [], more = [], go = [];
+  const P = (title, ...kids) => parts.push(h('li', {}, h('h4', {}, title), kids));
+  const D = k => h('p', { className: 'donemsg' }, '✓ Sent ' + C.day(sent[k]));
+  // A message part: open until it's sent, then one line with the message folded under it.
+  let lead = false; // part 1 is a message still to send, so the line under the heading would only repeat it
+  const M = (title, k, ...kids) => { if (!parts.length) lead = !sent[k]; P(title, sent[k] ? [D(k), msgBlock(o, k, 'See the message, or send it again')] : msgBlock(o, k), kids); };
+  const N = (label, f, cls = 'main') => go[cls === 'main' ? 'unshift' : 'push'](btn(label, f, cls, cls === 'main' ? { id: 'next-btn' } : {}));
+  if (o.lateMsg && ['paid', 'making'].includes(o.stage)) P('Tell them about the new date', msgBlock(o, 'late'), h('div', { className: 'acts' }, btn('They know about the new date', () => save(o.id, { lateMsg: false }))));
   switch (o.stage) {
-    case 'waitlist': {
-      if (C.stageFor(o) !== o.stage) { A('Move on', to(C.stageFor(o), 'Moved on to the ' + C.stepOf(o)), 'main'); break; }
-      const asked = sent.colour || sent.ask;
-      if (asked && C.hoursSince(asked) > 48 && !sent.askagain) M('askagain'); else M('colour', !!asked);
-      box.push(replyBox(o)); if (o.handle) M('comment', true); break;
-    }
-    case 'sizing': {
-      if (C.stageFor(o) !== o.stage) { A('Move on', to(C.stageFor(o), 'Moved on to the ' + C.stepOf(o)), 'main'); break; }
-      const by = C.sizeBy(o), custom = o.custom || by === 'body', bad = C.measureProblems(o, s.chart), last = Math.max(...['size', 'shots', 'pair', 'waistask'].map(k => +new Date(sent[k] || 0)));
-      if (by && by !== 'pair') box.push(h('p', { className: 'warn' }, 'Still needed: ' + C.missingSize(o).join(', ') + '.'));
-      if (last && C.hoursSince(last) > 48 && !sent.askagain) M('askagain');
-      if (custom) { M('shots', !!sent.shots); M('pair', true); } else M('size', !!sent.size);
-      box.push(replyBox(o)); if (!custom) { M('shots', true); M('pair', true); }
-      box.push(photoBox(o)); break;
-    }
-    case 'sized': {
-      if (C.stageFor(o) !== o.stage) { box.push(h('p', { className: 'warn' }, 'Still missing: ' + C.missingSize(o).join(', ') + '.')); A('Go back a step', to(C.stageFor(o), 'Back to the ' + C.stepOf(o)), 'main'); break; }
-      const bad = C.measureProblems(o, s.chart); if (bad.length) { box.push(h('p', { className: 'warn' }, 'Before you cut anything: ' + bad.join(' '))); if (C.sizeBy(o) === 'chart' && !o.usual) M('waistask', !!sent.waistask); }
-      if (!bad.length) box.push(photosLeft(o)); if (C.sizeBy(o) === 'body' && !o.photoWaist) box.push(photoBox(o));
-      if (!s.selling) { M('onlist', !!sent.onlist); if (bad.length) box.push(replyBox(o)); break; }
-      const offered = sent.place || sent.open;
-      if (o.released) M('release', !!sent.release); else M('place', !!offered);
-      const st = stateSelect(o, 'nstate', () => { fieldSig = ''; save(o.id, { state: st.value, door: '', centre: '' }); }), ct = h('input', { id: 'ncity', value: o.city || '', onchange: () => { fieldSig = ''; save(o.id, { city: ct.value.trim(), door: '', centre: '' }); } });
-      const need = C.invoiceNeeds(o, s);
-      box.push(replyBox(o), h('div', { style: 'margin-top:18px' }, h('p', { style: 'font-weight:600;margin-bottom:8px' }, 'Where is it going?'), offered ? null : h('p', { className: 'small' }, 'Send the message above first. It gives the price, says the pictures are AI, says when the pair is ready, and promises their money back if you miss that date.'), h('div', { className: 'grid' }, field('State', st), field('City or town', ct)), doorBox(o, s), need.length ? h('p', { className: 'warn' }, 'Before you can make the invoice, add ' + need.join('; ') + '.') : null));
-      A('Make the invoice', () => { if (C.invoiceNeeds(o, s).length) { render({ all: true }); return; } makeInvoice(o); }, offered && !need.length ? 'main' : '', { disabled: need.length > 0 });
-      break;
+    case 'waitlist': case 'sizing': case 'sized': {
+      const step = C.stepOf(o), by = C.sizeBy(o) || (o.custom ? 'body' : 'chart'), quiet = k => sent[k] && C.hoursSince(sent[k]) > 48 && !sent.askagain && C.needStep(o) === step;
+      let ask = step === 'colour' ? 'colour' : step === 'size' ? { chart: 'size', body: 'shots', pair: 'pair' }[by] : !s.selling ? 'onlist' : o.released ? 'release' : 'place';
+      if (step === 'place' && s.selling && o.released && sent.release) ask = 'place';
+      M({ colour: 'Ask for their colour', size: 'Ask for their size', shots: 'Ask for photos and string measurements', pair: 'Ask them to measure a pair that fits', onlist: 'Tell them you have their size', release: 'Tell them the pre-order is cancelled', place: 'Send the price and ask where it goes' }[ask], ask,
+        ask === 'size' && chartButtons(), quiet(ask) && h('div', { style: 'margin-top:12px' }, h('p', {}, 'No reply for two days. Ask once more:'), msgBlock(o, 'askagain')));
+      P({ colour: 'Add their colour', size: 'Add their size', place: 'Add where it goes' }[step], replyBox(o), h('p', { className: 'or' }, step === 'colour' ? 'Or tap it in' : 'Or type it in'), h('div', { id: 'stepfields' }));
+      if (step === 'colour') { if (o.handle) more.push(msgBlock(o, 'comment', true)); }
+      else {
+        go.push(btn('Back to the ' + (step === 'size' ? 'colour' : 'size'), to(o, step === 'size' ? 'waitlist' : 'sizing', 'Back to the ' + (step === 'size' ? 'colour' : 'size'))));
+        if (step === 'size') { ['size', 'shots', 'pair'].filter(k => k !== ask).forEach(k => more.push(msgBlock(o, k, true))); more.push(msgBlock(o, 'waistask', true)); }
+        else if (C.sizeBy(o) === 'chart' && !o.usual) more.push(msgBlock(o, 'waistask', true));
+      }
+      go.unshift(h('button', { type: 'button', className: 'main', id: 'next-btn', onclick: () => goNext(o.id) })); break;
     }
     case 'unpaid': {
-      if (C.invoiceChanged(o, s)) box.push(h('p', { className: 'warn' }, 'The order changed after this invoice was made.'), h('div', { className: 'acts' }, btn('Update the invoice', () => { const need = C.invoiceNeeds(o, s); if (need.length) { toast('First add ' + need.join('; ')); return; } save(o.id, { inv: C.makeInvoice(o, s, o.inv.no, now()), sent: { invoice: null, remind: null } }, 'Invoice ' + o.inv.no + ' updated. Send it again'); }, 'main')));
-      const over = Date.now() > new Date(o.inv.payBy);
-      M('invoice', !!sent.invoice); if (sent.invoice && !over) M('remind', !(C.hoursSince(sent.invoice) > 24) || !!sent.remind); if (over) box.push(h('p', {}, 'The time on this invoice has run out. Check your bank app one last time, then cancel the pre-order.')); 
-      A('Record the payment', () => payDialog(o), sent.invoice && !over ? 'main' : ''); A('Cancel the pre-order', () => { if (C.paidTotal(o)) { toast('They have paid part of it. Use Refund below.'); return; } release(o); }, over ? 'main' : ''); break;
+      const changed = C.invoiceChanged(o, s), over = Date.now() > new Date(o.inv.payBy);
+      if (changed) P('Update the invoice', h('p', {}, 'The order changed after this invoice was made.'), h('div', { className: 'acts' }, btn('Update the invoice', () => { const need = C.invoiceNeeds(o, s); if (need.length) { toast('First add ' + need.join('; ')); return; } save(o.id, { inv: C.makeInvoice(o, s, o.inv.no, now()), sent: { invoice: null, remind: null } }, 'Invoice ' + o.inv.no + ' updated. Send it again'); }, 'main')));
+      M('Send the invoice', 'invoice', h('p', { className: 'small', style: 'margin:14px 0 0' }, 'Then add the PDF to the same chat.'), pdfButtons(o, 'invoice'));
+      if (sent.invoice && !over && C.hoursSince(sent.invoice) > 24) M('Remind them', 'remind'); else if (!over) more.push(msgBlock(o, 'remind', true));
+      P('Check your bank app', h('p', {}, over ? 'The time on this invoice has run out. Look for the money one last time. If it isn’t there, cancel the pre-order.' : 'Look for ' + o.inv.no + ' and ' + C.money(Math.max(0, o.inv.dueNow - C.paidTotal(o))) + '. Never go by a screenshot. They have until ' + C.day(o.inv.payBy) + '.'));
+      N('Cancel the pre-order', () => { if (C.paidTotal(o)) { toast('They have paid part of it. Use the refund button under Something went wrong.'); return; } release(o); }, over ? 'main' : ''); N('Record the payment', () => payDialog(o), over ? '' : 'main'); break;
     }
-    case 'paid': M('paid', !!sent.paid); M('tailor', !sent.paid); box.push(tailorBox(o)); M('status', true); A('The tailor has it', to('making', 'Given to the tailor'), sent.paid && sent.tailor ? 'main' : ''); break;
-    case 'making': M('making', !!sent.making); box.push(h('p', { style: 'margin-top:14px' }, 'When you collect it, lay the pair flat and measure it. All the way round, it should be:'), h('p', {}, h('b', {}, z ? 'Waist ' + C.inch(z.waist) + ', hip ' + C.inch(z.hip) + ', thigh ' + C.inch(z.thigh) + ', inside leg ' + C.inch(z.length) : '')));
-      box.push(tailorBox(o));
-      M('tailor', true); A('Checked and ready', to('checked', 'Checked against the measurements'), 'main'); M('status', true); break;
+    case 'paid': M('Tell them the money arrived', 'paid'); M('Send the size sheet to the tailor', 'tailor', h('p', { className: 'small', style: 'margin:14px 0 0' }, 'You can send it as a PDF too.'), pdfButtons(o, 'tailor')); more.push(msgBlock(o, 'status', true)); N('Next: the tailor has it', to(o, 'making', 'Given to the tailor')); break;
+    case 'making': M('Tell them it’s being made', 'making'); P('Check the pair when you collect it', h('p', {}, 'Lay it flat and measure. All the way round, it should be:'), z ? h('dl', { className: 'nums' }, [['Waist', z.waist], ['Hip', z.hip], ['Thigh', z.thigh], ['Inside leg', z.length]].map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, C.inch(v))))) : null, h('p', { className: 'small' }, 'It’s due ' + C.day(o.readyBy) + '.'));
+      more.push(msgBlock(o, 'tailor', true), pdfButtons(o, 'tailor'), msgBlock(o, 'status', true)); N('Next: checked and ready', to(o, 'checked', 'Checked against the measurements')); break;
     case 'checked': {
-      const left = o.inv.total - C.paidTotal(o);
-      if (left > 0) { M('balance'); A('Record the balance', () => payDialog(o), 'main'); break; }
-      M('ready', !!sent.ready);
+      if (o.inv.total - C.paidTotal(o) > 0) { M('Ask for the balance', 'balance'); P('Check your bank app', h('p', {}, 'Record it once the money shows.')); N('Record the balance', () => payDialog(o)); break; }
+      M('Send a photo and check the address', 'ready');
       const c = h('input', { id: 'ncourier', value: o.courier || (o.inv && o.inv.courier) || '', placeholder: C.GIG, onchange: () => save(o.id, { courier: c.value.trim() }) }), tr = h('input', { id: 'ntrack', value: o.tracking || '', onchange: () => save(o.id, { tracking: tr.value.trim() }) }), cen = h('input', { id: 'ncentre', value: o.centre || '', onchange: () => save(o.id, { centre: cen.value.trim() }) });
-      box.push(h('div', { className: 'grid', style: 'margin-top:16px' }, field('Courier', c), field('Waybill number or order ID', tr), C.route(o, s).how === 'centre' ? h('div', { className: 'full' }, field('Which ' + C.GIG + ' centre', cen)) : null));
-      A('It has gone out', () => { if (!c.value.trim()) { toast('Add the courier first.'); c.focus(); return; } if (/gig|fez/i.test(c.value) && !tr.value.trim()) { toast('Add the waybill number, so you and the buyer can track it.'); tr.focus(); return; } to('sent', 'Sent with ' + c.value.trim() + (tr.value.trim() ? ', ' + tr.value.trim() : ''), { courier: c.value.trim(), tracking: tr.value.trim() })(); }, 'main'); break;
+      P('Book the courier', h('div', { className: 'grid' }, field('Courier', c), field('Waybill number or order ID', tr), C.route(o, s).how === 'centre' ? h('div', { className: 'full' }, field('Which ' + C.GIG + ' centre', cen)) : null));
+      more.push(msgBlock(o, 'status', true));
+      N('Next: it has gone out', () => { if (!c.value.trim()) { toast('Add the courier first.'); c.focus(); return; } if (/gig|fez/i.test(c.value) && !tr.value.trim()) { toast('Add the waybill number, so you and the buyer can track it.'); tr.focus(); return; } to(o, 'sent', 'Sent with ' + c.value.trim() + (tr.value.trim() ? ', ' + tr.value.trim() : ''), { courier: c.value.trim(), tracking: tr.value.trim() })(); }); break;
     }
-    case 'sent': M('sent', !!sent.sent); A('It arrived', to('done', 'Delivered'), sent.sent ? 'main' : ''); M('status', true); break;
-    case 'done': M('fitcheck', !!sent.fitcheck); M('photo', !sent.fitcheck || !!sent.photo); A('Start another order for them', () => again(o)); break;
-    case 'fixing': M(o.fault === 'ours' ? 'fixours' : 'fixbuyer', !!sent[o.fault === 'ours' ? 'fixours' : 'fixbuyer']); A('Fixed and ready', to('checked', 'Fixed and checked again', { courier: '', tracking: '', sent: { ready: null, sent: null, fitcheck: null, photo: null } }), 'main'); break;
-    case 'refund': M('refund', !!sent.refund); M('refunded', !sent.refund); A('The refund is sent', to('closed', 'Refund of ' + C.money(o.refund) + ' sent', { closedWhy: 'Refunded ' + C.money(o.refund) }), sent.refund ? 'main' : ''); break;
-    default: box.push(h('p', {}, o.closedWhy || 'This order is closed.'), msgBlockIf(o, 'refunded')); A('Start another order for them', () => again(o));
+    case 'sent': M('Send them the tracking', 'sent'); P('Wait for it to arrive', h('p', {}, 'They tell you, or you check with ' + (o.courier || 'the courier') + '.')); more.push(msgBlock(o, 'status', true)); N('Next: it arrived', to(o, 'done', 'Delivered')); break;
+    case 'done': M('Ask how they fit', 'fitcheck'); M('A day later, ask for a photo', 'photo'); N('Start another order for them', () => again(o), ''); break;
+    case 'fixing': { const k = o.fault === 'ours' ? 'fixours' : 'fixbuyer'; M('Answer about the fit', k); P('Get the pair fixed', h('p', {}, o.fault === 'ours' ? 'You pay for delivery both ways.' : 'One adjustment is free. They pay for delivery.')); N('Next: fixed and ready', to(o, 'checked', 'Fixed and checked again', { courier: '', tracking: '', sent: { ready: null, sent: null, fitcheck: null, photo: null } })); break; }
+    case 'refund': M('Ask where to send the money', 'refund'); P('Send ' + C.money(o.refund) + ' from your bank app'); M('Tell them it’s sent', 'refunded'); N('Next: the refund is sent', to(o, 'closed', 'Refund of ' + C.money(o.refund) + ' sent', { closedWhy: 'Refunded ' + C.money(o.refund) })); break;
+    default: parts.push(); more.push(msgBlockIf(o, 'refunded')); N('Start another order for them', () => again(o), '');
   }
-  return h('section', { className: 'next' }, h('h3', {}, t[1]), box, acts.length ? h('div', { className: 'acts' }, acts) : null);
+  const extra = more.filter(Boolean), was = $('#other');
+  return h('section', { className: 'next' }, h('h3', {}, GOAL[o.stage] || 'Closed'), h('p', { className: 'now l' + t[0], hidden: lead && t[0] === 1 }, o.stage === 'closed' ? o.closedWhy || 'This order is closed.' : t[1]),
+    parts.length ? h('ol', { className: 'parts' }, parts) : null, h('div', { id: 'need' }), h('div', { className: 'acts go' }, go),
+    extra.length ? h('details', { id: 'other', open: !!(was && was.open) }, h('summary', {}, 'Other messages'), extra) : null);
 }
-// Where their answer goes in. The page works out which step it belongs to.
+// What's still missing on this step, and the words on its Next button. Updated as details are typed.
+function stepNeeds(o) {
+  const s = SF(o), step = C.stepOf(o), size = C.missingSize(o).filter(x => x !== 'colour'), bad = C.measureProblems(o, s.chart);
+  if (step === 'colour') return { need: C.pairs(o) ? [] : ['a colour'], label: 'Next: their size' };
+  if (step === 'size') return { need: size, bad: size.length ? [] : bad, label: 'Next: their location', to: { size: C.sizeBy(o) === 'body' ? 'by' : 'letter', height: 'height', waist: 'waist', hip: 'hip', thigh: 'thigh', 'inside leg': 'length', 'string waist': 'stringWaist', hips: 'stringHip' }[size[0]] };
+  const need = [!C.pairs(o) && 'a colour', ...size, !o.name && 'their name', !o.state && 'their state', !o.city && 'their city'].filter(Boolean), setup = [s.price == null && 'your price', !s.makeDays && 'days to make a pair', !(s.account.number && s.account.bank) && !s.payLink && 'your bank account number'].filter(Boolean);
+  return { need, bad, setup, closed: !s.selling, label: 'Next: make the invoice', unsent: s.selling && !((o.sent || {}).place || (o.sent || {}).open), to: !o.name ? 'name' : !o.state ? 'state' : 'city' };
+}
+function renderNeed(o) {
+  const box = $('#need'), b = $('#next-btn'); if (!box) return; if (!['waitlist', 'sizing', 'sized'].includes(o.stage)) { box.replaceChildren(); return; }
+  const n = stepNeeds(o), list = a => a.length > 1 ? a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1] : a[0], out = [];
+  if (n.need.length) out.push(h('p', { className: 'still' }, 'Still needed: ' + list(n.need) + '.'));
+  if (n.bad && n.bad.length) out.push(h('p', { className: 'warn' }, n.bad.join(' ')));
+  if (n.closed) out.push(h('p', { className: 'still' }, 'Pre-orders aren\u2019t open, so there\u2019s no invoice yet. Open them in ', h('a', { href: '#setup' }, 'Setup'), '.'));
+  else if (n.setup && n.setup.length) out.push(h('p', { className: 'still' }, 'Add ' + list(n.setup) + ' in ', h('a', { href: '#setup' }, 'Setup'), ' first.'));
+  if (!out.length) out.push(h('p', { className: 'ready' }, n.unsent ? 'All filled in. Send the message in part 1 before you go on: it has the price and the refund promise.' : '✓ All filled in.'));
+  if (box.textContent !== out.map(x => x.textContent).join('')) box.replaceChildren(...out);
+  const ready = !n.need.length && !(n.setup && n.setup.length) && !n.closed; b.className = ready ? 'main' : 'main wait';
+  const words = n.bad && n.bad.length && ready ? n.label.replace('Next:', 'Next anyway:') : n.label; if (b.textContent !== words) b.textContent = words;
+}
+// Next never sits there greyed out: if something is missing, it says what and goes to that field.
+function goNext(id) {
+  const o = get(id), n = stepNeeds(o);
+  if (n.need.length) { toast('Still needed: ' + n.need.join(', ')); const e = (n.to && $('#f-' + n.to)) || $('#paste'); if (n.need[0] === 'a colour' && C.stepOf(o) !== 'colour') return; if (e) { e.focus(); e.scrollIntoView({ block: 'center' }); } return; }
+  if (n.closed) { toast('Open pre-orders in Setup first'); return; } if (n.setup && n.setup.length) { toast('Add ' + n.setup.join(', ') + ' in Setup first'); return; }
+  const step = C.stepOf(o); if (step === 'place') { makeInvoice(o); toast('Invoice made. Send it next.'); return; }
+  to(o, step === 'colour' ? 'sizing' : 'sized', step === 'colour' ? 'On to the size' : 'On to the location', { sent: { askagain: null } })();
+}
+// Opens All details at one field.
+function showField(k) { const e = $('#f-' + k); if (!e) return; const d = e.closest('details'); if (d) d.open = true; e.focus(); e.scrollIntoView({ block: 'center' }); }
+// Where their answer goes in. Reading it fills in the details under it.
 function replyBox(o) {
-  const step = C.stepOf(o), what = { colour: 'colour', size: 'size', place: 'location' }[step];
-  const ta = h('textarea', { id: 'paste', rows: step === 'place' ? 6 : 3, value: pasteText[o.id] || '', placeholder: 'Paste their message here', oninput: () => { pasteText[o.id] = ta.value; } });
-  return h('div', { style: 'margin-top:18px' }, h('label', {}, 'When they reply with their ' + what + ', paste it here', ta), h('div', { className: 'acts' },
-    btn('Read the reply', () => {
-      const r = takeReply(o.id, ta.value); if (!r) { toast("I couldn't find a " + what + ' in that. Fill it in below.'); return; }
-      delete pasteText[o.id]; toast(r.made ? 'Invoice made. Send it next.' : 'Read: ' + r.got.join(', ')); if (innerWidth < 900) scrollTo(0, 0);
-    }, ((o.sent || {})[step] || (o.sent || {}).ask) ? 'main' : ''),
-    o.practice && btn('Use a sample reply', () => { ta.value = pasteText[o.id] = SAMPLE[step === 'size' && (o.sent || {}).shots ? 'body' : step]; })));
+  const step = C.stepOf(o), what = { colour: 'colour', size: 'size', place: 'location' }[step], read = (o.replies || []).filter(r => r.step === step).length;
+  const ta = h('textarea', { id: 'paste', rows: step === 'place' ? 5 : 2, value: pasteText[o.id] || '', placeholder: 'Paste their reply here', oninput: () => { pasteText[o.id] = ta.value; } });
+  return h('div', {}, h('label', {}, 'Paste their reply', ta), h('div', { className: 'acts' },
+    btn('Read it', () => {
+      const got = takeReply(o.id, ta.value); if (!got) { toast("I couldn't find a " + what + ' in that. Fill it in below.'); return; }
+      delete pasteText[o.id]; ta.value = ''; toast('Filled in: ' + got.join(', ')); render({ all: true });
+    }),
+    o.practice && btn('Use a sample reply', () => { ta.value = pasteText[o.id] = SAMPLE[step === 'size' && (o.custom || C.sizeBy(o) === 'body') ? 'body' : step]; })));
 }
 // Opens the photo tool in the dialog. With an order it keeps the numbers; without one it only shows them.
 function openPhotos(o) {
   const d = $('#dlg'); let box;
   const shut = () => { box.drop(); closeDlg(); };
-  box = window.photoSizer({ h, btn, height: o && o.height, done: o && (r => { fieldSig = ''; const p = Object.assign({ sizeBy: 'body', custom: true, photosGone: null }, r), stage = C.stageFor(merge(get(o.id), p)); if (stage !== o.stage) p.stage = stage; shut(); save(o.id, p, 'Size worked out from photos: waist ' + C.inch(r.photoWaist) + ', hips ' + C.inch(r.photoHip)); toast('Numbers kept. The photos were not.'); }), close: shut });
+  box = window.photoSizer({ h, btn, height: o && o.height, done: o && (r => { fieldSig = ''; const p = Object.assign({ sizeBy: 'body', custom: true, photosGone: null }, r); shut(); save(o.id, p, 'Size worked out from photos: waist ' + C.inch(r.photoWaist) + ', hips ' + C.inch(r.photoHip)); toast('Numbers kept. The photos were not.'); }), close: shut });
   d.replaceChildren(box); d.classList.add('wide'); d.addEventListener('close', () => { box.drop(); d.classList.remove('wide'); d.replaceChildren(); }, { once: true }); d.showModal();
 }
-const photoBox = o => h('div', { style: 'margin-top:18px' }, h('p', { style: 'font-weight:600;margin-bottom:4px' }, 'Did they send photos?'), h('p', { className: 'small' }, 'Save both to this device, then mark a few points on them.'), h('div', { className: 'acts' }, btn('Size from photos', () => openPhotos(o))));
-function tailorBox(o) {
-  const s = SF(o); return h('div', { style: 'margin-top:10px' }, pdfButtons(o, 'tailor'), !C.phoneIntl(s.tailorPhone) ? h('p', { className: 'small', style: 'margin-top:8px' }, 'Add your tailor\u2019s WhatsApp number in ', h('a', { href: '#setup' }, 'Setup'), ' and the message above opens in their chat, already filled in.') : null);
-}
+const photoBox = o => h('div', { className: 'full' }, h('div', { className: 'acts', style: 'margin:0' }, btn('Work out the size from their photos', () => openPhotos(o))), h('p', { className: 'small', style: 'margin:6px 0 0' }, 'Save both photos to this device first.'));
 // A new order for someone who has ordered before keeps their details and size, and starts at the colour.
 function again(o) {
   const keep = {}; ['practice', 'name', 'handle', 'phone', 'state', 'city', 'address', 'door', 'centre', 'consent', 'consentAt', 'sizeBy', 'letter', 'usual', 'height', 'waist', 'hip', 'thigh', 'length', 'fit', 'stringWaist', 'stringHip', 'photoWaist', 'photoHip', 'photoLeg'].forEach(k => { if (o[k] != null && o[k] !== '') keep[k] = o[k]; });
@@ -335,12 +372,13 @@ function renderTrouble(o) {
     h('details', {}, h('summary', {}, 'History'), h('ul', { className: 'hist' }, (o.history || []).slice().reverse().map(x => h('li', {}, h('time', {}, new Date(x.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })), ' ', x.text)))));
 }
 const FIELDS = ['name', 'handle', 'phone', 'state', 'city', 'address', 'usual', 'waist', 'hip', 'thigh', 'length', 'fit', 'height', 'fee', 'price', 'notes', 'consent', 'items', 'sizeBy', 'letter', 'stringWaist', 'stringHip', 'photoWaist', 'photoHip', 'photoLeg'];
-const sig = o => o.id + JSON.stringify(FIELDS.map(k => o[k] == null ? '' : o[k]));
-function renderFields(o) {
+const sig = o => o.id + o.stage + !!o.photosGone + JSON.stringify(FIELDS.map(k => o[k] == null ? '' : k === 'items' ? o[k].map(i => i.colour + i.qty) : o[k]));
+// One group of details: 'colour', 'size', 'place' or 'extra'. The step you're on shows its own group; the rest sit under All details.
+function renderFields(o, group) {
   const s = SF(o);
   const put = (k, v) => {
-    const was = get(o.id), stage = C.stageFor(merge(was, { [k]: v })), p = { [k]: v }; if (stage !== was.stage) p.stage = stage;
-    save(o.id, p, null, { keepFields: k !== 'sizeBy' }); fieldSig = k === 'sizeBy' ? '' : sig(get(o.id));
+    const p = { [k]: v }; if (k === 'state' || k === 'city') { p.door = ''; p.centre = ''; }
+    save(o.id, p, null, { keepFields: k !== 'sizeBy', all: k === 'sizeBy' }); fieldSig = k === 'sizeBy' ? '' : sig(get(o.id));
   };
   const inp = (label, k, opt = {}) => { const e = h(opt.area ? 'textarea' : 'input', Object.assign({ id: 'f-' + k, value: o[k] == null ? '' : o[k], rows: opt.area, onchange: () => put(k, opt.num ? C.num(e.value) : k === 'handle' ? C.cleanHandle(e.value) : e.value.trim()) }, opt.p)); return h('div', { className: opt.full ? 'full' : '' }, field(label, e)); };
   const dec = { inputMode: 'decimal' }, cols = [...new Set(s.colours.concat((o.items || []).map(i => i.colour)))];
@@ -352,15 +390,17 @@ function renderFields(o) {
   const by = h('select', { id: 'f-by', onchange: () => put('sizeBy', by.value) }, Object.keys(C.BY).map(k => h('option', { value: k, selected: (C.sizeBy(o) || (o.custom ? 'body' : 'chart')) === k }, C.BY[k])));
   const letter = h('select', { id: 'f-letter', onchange: () => { if (!C.sizeBy(get(o.id))) save(o.id, { sizeBy: 'chart' }, null, { keepFields: true }); put('letter', letter.value); } }, h('option', { value: '' }, 'Choose'), C.LETTERS.filter(l => s.chart.some(r => r.letter === l)).map(l => h('option', { selected: o.letter === l }, l)));
   const con = h('input', { type: 'checkbox', id: 'f-consent', checked: !!o.consent, onchange: () => put('consent', con.checked) });
-  return [h('h3', {}, 'Trousers'), h('div', { className: 'qty' }, qty),
-    h('div', { className: 'grid', style: 'margin-top:14px' }, h('div', { className: 'full' }, field('How you know their size', by)), ...({
+  const kind = C.sizeBy(o) || (o.custom ? 'body' : 'chart'), G = {
+    colour: () => [h('div', { className: 'qty' }, qty)],
+    size: () => [h('div', { className: 'grid' }, h('div', { className: 'full' }, field('How they give their size', by)), ...({
       chart: [h('div', {}, field('Letter', letter)), inp('Waist number', 'usual', { num: 1, p: dec }), inp('Height', 'height', { p: { placeholder: "5'10 or 178 cm" } }), inp('Inside leg, if you know it', 'length', { num: 1, p: dec })],
-      body: [inp('String waist, inches', 'stringWaist', { num: 1, p: dec }), inp('String hips, inches', 'stringHip', { num: 1, p: dec }), inp('Photo waist', 'photoWaist', { num: 1, p: dec }), inp('Photo hips', 'photoHip', { num: 1, p: dec }), inp('Waist number they wear', 'usual', { num: 1, p: dec }), inp('Height', 'height', { p: { placeholder: "5'10 or 178 cm" } }), inp('Inside leg, if you know it', 'length', { num: 1, p: dec })],
+      body: [inp('Height', 'height', { p: { placeholder: "5'10 or 178 cm" } }), inp('Waist number they wear', 'usual', { num: 1, p: dec }), inp('String waist, inches', 'stringWaist', { num: 1, p: dec }), inp('String hips, inches', 'stringHip', { num: 1, p: dec }), photoBox(o), inp('Photo waist', 'photoWaist', { num: 1, p: dec }), inp('Photo hips', 'photoHip', { num: 1, p: dec })],
       pair: [inp('Waist, flat', 'waist', { num: 1, p: dec }), inp('Hip, flat', 'hip', { num: 1, p: dec }), inp('Thigh, flat', 'thigh', { num: 1, p: dec }), inp('Inside leg', 'length', { num: 1, p: dec }), inp('Usual size', 'usual', { num: 1, p: dec }), h('div', {}, field('Fit', fit))],
-    }[C.sizeBy(o) || (o.custom ? 'body' : 'chart')])),
-    h('div', { id: 'sizebox' }),
-    h('h3', { style: 'margin-top:20px' }, 'Buyer'), h('div', { className: 'grid' }, inp('Name', 'name'), inp('TikTok name', 'handle'), inp('WhatsApp number', 'phone', { p: { type: 'tel' } }), h('div', {}, field('State', state)), inp('City or town', 'city'), inp('Delivery fee, if different', 'fee', { num: 1, p: { inputMode: 'numeric', placeholder: '0 if they collect from you' } }), inp('Full address and a landmark', 'address', { area: 2, full: 1 }), inp('Notes', 'notes', { area: 2, full: 1 })),
-    h('label', { className: 'check' }, con, 'They said yes to messages')];
+    }[kind])), h('div', { id: 'sizebox' }), h('div', { id: 'photosleft' })],
+    place: () => [h('div', { className: 'grid' }, inp('Name', 'name'), inp('WhatsApp number', 'phone', { p: { type: 'tel' } }), h('div', {}, field('State', state)), inp('City or town', 'city'), inp('Full address and a landmark', 'address', { area: 2, full: 1 })), h('div', { id: 'doorbox' })],
+    extra: () => [h('div', { className: 'grid' }, inp('TikTok name', 'handle'), inp('Delivery fee, if different', 'fee', { num: 1, p: { inputMode: 'numeric', placeholder: '0 if they collect from you' } }), inp('Notes', 'notes', { area: 2, full: 1 })), h('label', { className: 'check' }, con, 'They said yes to messages')],
+  };
+  return G[group]();
 }
 // The size in words: the letter or number, the finished measurements, and anything to check first.
 function sizeCard(z, bad) {
@@ -370,26 +410,45 @@ function sizeCard(z, bad) {
     bad.length ? h('p', { className: 'warn' }, bad.join(' ')) : null].filter(Boolean);
 }
 function renderSize(o) {
-  const s = SF(o), z = C.sizing(o, s.chart), bad = C.measureProblems(o, s.chart), box = $('#sizebox'); if (!box) return;
-  box.replaceChildren(...sizeCard(z, bad));
+  const s = SF(o), z = C.sizing(o, s.chart), box = $('#sizebox'), door = $('#doorbox'), left = $('#photosleft'), on = o.stage === 'sizing' || o.stage === 'sized';
+  if (box) box.replaceChildren(...sizeCard(z, on ? [] : C.measureProblems(o, s.chart)));
+  if (left) left.replaceChildren(...[C.isSized(o) && !C.measureProblems(o, s.chart).length && photosLeft(o)].filter(Boolean));
+  if (door && !door.contains(document.activeElement)) door.replaceChildren(...[doorBox(o, s)].filter(Boolean));
 }
 function renderDetail(opt = {}) {
   const box = $('#detail'), o = openId && get(openId); box.hidden = !openId; if (!openId) { box.replaceChildren(); return; }
   if (!o) { box.replaceChildren(h('section', {}, h('p', {}, haveOrders ? "This order isn't here any more." : 'Opening the order…'), btn('All orders', () => go('orders')))); fieldSig = ''; return; }
-  let F = $('#d-fields'); const focus = document.activeElement;
-  if (!F || box.dataset.id !== o.id) { box.dataset.id = o.id; box.replaceChildren(h('section', { className: 'dhead', id: 'd-head' }), h('div', { id: 'd-next' }), h('div', { id: 'd-inv' }), h('section', { id: 'd-fields' }), h('div', { id: 'd-trouble' })); F = $('#d-fields'); fieldSig = ''; $('#d-next').addEventListener('focusout', e => { if (['TEXTAREA', 'INPUT'].includes(e.target.tagName)) render({ keepFields: true }); }); }
-  const contact = [o.practice && 'Made-up details', o.handle && '@' + o.handle, o.phone, C.place(o)].filter(Boolean).join(', ');
+  const focus = document.activeElement, step = { waitlist: 'colour', sizing: 'size', sized: 'place' }[o.stage], typing = e => ['TEXTAREA', 'INPUT', 'SELECT'].includes(e.tagName);
+  if (!$('#d-next') || box.dataset.id !== o.id) {
+    box.dataset.id = o.id; stepBox = h('div', { id: 'd-step' }); fieldSig = '';
+    box.replaceChildren(h('section', { className: 'dhead', id: 'd-head' }), h('div', { id: 'd-next' }), h('div', { id: 'd-inv' }), h('section', { id: 'd-all' }, h('details', { id: 'alldetails' }, h('summary', {}, 'All details'), h('div', { id: 'd-fields' }))), h('div', { id: 'd-trouble' }));
+    $('#d-next').addEventListener('focusout', e => { if (typing(e.target)) render({ keepFields: true }); });
+  }
+  const F = $('#d-fields'), contact = [o.practice && 'Made-up details', o.handle && '@' + o.handle, o.phone, C.place(o)].filter(Boolean).join(', ');
   $('#d-head').replaceChildren(...[h('div', { className: 'dtop' }, btn('← All orders', () => go('orders'), 'link back'), btn('Delete order', () => removeDialog(o), 'link del')), h('h2', {}, C.label(o)), h('div', {}, contact), bar(o), progress(o)].filter(Boolean));
   const N = $('#d-next'), inside = N.contains(focus);
-  if (!inside || !['TEXTAREA', 'INPUT'].includes(focus.tagName) || opt.all) {
-    N.replaceChildren(renderNext(o));
-    if (inside) { const again = focus.id && document.getElementById(focus.id), t = again || N.querySelector('h3'); if (!again) t.tabIndex = -1; t.focus({ preventScroll: true }); }
+  // The details are built before the card that shows them. A field you're typing in is never rebuilt under you.
+  const busy = e => e.contains(focus) && typing(focus) && !opt.all && !moved;
+  if (!opt.keepFields && fieldSig !== sig(o) && !busy(F) && !busy(stepBox)) {
+    stepBox.replaceChildren(...(step ? renderFields(o, step) : []));
+    F.replaceChildren(...[['colour', 'Colour'], ['size', 'Size'], ['place', 'Buyer and delivery'], ['extra', 'Other']].filter(([k]) => k !== step).map(([k, n]) => h('div', { className: 'group' }, h('h4', {}, n), renderFields(o, k))));
+    fieldSig = sig(o);
+  }
+  if (!busy(N)) {
+    N.replaceChildren(renderNext(o)); const slot = $('#stepfields'); if (slot) slot.replaceWith(stepBox);
+    if (moved) { const g = N.querySelector('h3'); g.tabIndex = -1; $('#d-head').scrollIntoView({ block: 'start' }); g.focus({ preventScroll: true }); }
+    else if (inside) { const again = focus.isConnected ? focus : focus.id && document.getElementById(focus.id), t = again || N.querySelector('h3'); if (!again) t.tabIndex = -1; t.focus({ preventScroll: true }); }
+    moved = false;
+  } else if (stepBox.contains(focus)) {
+    // Typing in a field: the message above still follows what's typed, and the field itself isn't touched.
+    const now = N.querySelectorAll('.parts > li'), next = renderNext(o).querySelectorAll('.parts > li');
+    if (now.length === next.length) now.forEach((li, i) => { if (!li.contains(stepBox)) li.replaceWith(next[i]); });
   }
   $('#d-inv').replaceChildren(...(o.inv ? [h('section', { className: 'sec' }, invoiceCard(o))] : []));
-  if (!opt.keepFields && fieldSig !== sig(o) && !F.contains(focus)) { F.replaceChildren(...renderFields(o)); fieldSig = sig(o); }
-  renderSize(o);
+  renderSize(o); renderNeed(o);
   const tr = $('#d-trouble'), was = [...tr.querySelectorAll('details')].map(d => d.open); tr.replaceChildren(renderTrouble(o)); tr.querySelectorAll('details').forEach((d, i) => { d.open = !!was[i]; });
 }
+let stepBox = null;
 function draw(opt) { $('#brand').textContent = haveSettings ? S().brand + ' orders' : 'Order book'; renderList(); renderDetail(opt); }
 $('#search').addEventListener('input', e => { query = e.target.value; renderList(); });
 
@@ -465,6 +524,7 @@ const tools = {
     $('#view-sizes').replaceChildren(
       h('h2', {}, 'S to XXL ', s.chartChecked ? null : h('span', { className: 'tag' }, 'Draft')), h('p', {}, 'The buyer picks a letter. The number they wear now sets the waist, because one letter covers several.' + (s.chartChecked ? '' : ' These are a draft until your tailor corrects them.')),
       h('div', { className: 'chart read' }, h('table', {}, h('thead', {}, h('tr', {}, ['Letter', 'Waist they wear', 'Hips, body'].map(x => h('th', {}, x)))), h('tbody', {}, C.letterChart(s.chart).map(r => h('tr', {}, h('td', {}, h('b', {}, r.letter)), h('td', {}, r.from + ' to ' + r.to), h('td', {}, r.hipFrom + ' to ' + r.hipTo)))))),
+      h('div', { className: 'narrow' }, chartButtons(), h('p', { className: 'small', style: 'margin-top:8px' }, 'A picture of this chart to send in WhatsApp or post. It follows the numbers in Setup.')),
       h('h2', {}, 'Custom size from photos'), h('p', {}, 'Two photos beside a plain A4 sheet, their height, and a string around the waist and hips. Photos taken at home are about 1.5 inches out on average, and can be more than 3 inches out. So the string sets the waist, and the photos catch a mistake.'),
       h('div', { className: 'acts narrow' }, btn('Try it with two photos', () => openPhotos(null))),
       h('h2', {}, 'Measure a pair that fits'), h('p', {}, 'The most exact way. Use a pair that already fits, not the body and not stretchy jeans. Zip and button it, lay it flat, and measure straight across. The book does the doubling.'),
